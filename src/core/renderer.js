@@ -7,8 +7,7 @@ export function createRenderer() {
   renderer.xr.enabled = true;
   document.body.appendChild(renderer.domElement);
 
-  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 500);
-  camera.position.set(0, 1.6, 0);
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 1000);
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;

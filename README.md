@@ -1,6 +1,23 @@
 # battleZone
 
-A web-based VR game for Meta Quest headsets, built with [Three.js](https://threejs.org) and WebXR.
+A web-based VR tank combat game for Meta Quest headsets, built with [Three.js](https://threejs.org) and WebXR.
+Wireframe vector graphics; you drive from inside the cockpit with two physical drive levers.
+
+## Controls
+
+| Quest Touch | Action |
+|---|---|
+| **Grip** near a lever handle | Grab that lever (hold to keep it) |
+| Push / pull left lever | Left tread forward / reverse |
+| Push / pull right lever | Right tread forward / reverse |
+| **Trigger** (either hand) | Fire cannon / start / redeploy |
+| **B** or **Y** | Recenter seat (puts your head at the driver's eye point) |
+
+Both levers forward drives straight, both back reverses, opposite directions pivot in place.
+A released lever springs back to neutral, stopping that tread.
+
+**Desktop testing:** `W`/`S` left lever, `↑`/`↓` (or `I`/`K`) right lever, `Space` fire, `C` recenter.
+Add `?debug` to the URL to expose `window.game` in the console.
 
 ## Getting started
 
@@ -23,11 +40,13 @@ To test on desktop without a headset, use the [Immersive Web Emulator](https://g
 
 ```
 src/
+  game.js     game state, combat, tank driving, collisions
   core/       renderer, XR session setup, game loop
-  scenes/     scene definitions
-  entities/   game objects (player, enemies, projectiles…)
-  systems/    cross-cutting systems (input, physics, audio…)
-  utils/      helpers
+  scenes/     world.js: ground, obstacles, skyline
+  entities/   cockpit, drive levers, enemy tanks, shells
+  systems/    input (controllers + keyboard), audio (synthesized), effects
+  ui/         in-cockpit canvas displays: HUD, radar, banner
+  utils/      math helpers, wireframe rendering helpers
 public/assets/
   models/     .glb models
   textures/   images / .ktx2

@@ -1,0 +1,486 @@
+import * as THREE from 'three';
+import { createInput } from './systems/input.js';
+import { Sfx } from './systems/audio.js';
+import { Effects } from './systems/effects.js';
+import { createShellMesh } from './entities/shell.js';
+import { Enemy, ENEMY_COLOR } from './entities/enemy.js';
+import { Cockpit, EYE_HEIGHT } from './entities/cockpit.js';
+import { createWorld, ARENA_RADIUS } from './scenes/world.js';
+import { damp, wrapAngle, TAU } from './utils/math.js';
+
+const TITLE = 'IRON VECTOR';
+
+// Tank handling
+const MAX_SPEED = 9; // m/s
+const MAX_TURN = 0.9; // rad/s
+const PLAYER_RADIUS = 2.4;
+const GRAB_RADIUS = 0.15; // how close a hand must be to grab a lever handle
+
+// Combat
+const PLAYER_SHELL_SPEED = 110;
+const ENEMY_SHELL_SPEED = 50;
+const RELOAD_TIME = 1.4;
+const SHELL_LIFE = 2.5;
+const ENEMY_HIT_RADIUS = 2.4;
+const PLAYER_HIT_RADIUS = 2.2;
+const HIT_DAMAGE = 20;
+const KILL_SCORE = 1000;
+const MAX_ENEMIES = 4;
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _euler = new THREE.Euler();
+
+export class Game {
+  constructor(renderer, scene, camera) {
+    this.renderer = renderer;
+    this.scene = scene;
+    this.camera = camera;
+    this.sfx = new Sfx();
+    this.effects = new Effects(scene);
+
+    const world = createWorld(scene);
+    this.obstacles = world.obstacles;
+    this.skyline = world.skyline;
+
+    // rig = the tank (moves through the world)
+    //  ├─ cockpit (fixed interior, origin at the driver's eye)
+    //  └─ xrOrigin (headset tracking space, shifted so the head sits at the eye point)
+    //      ├─ camera
+    //      └─ controllers
+    this.rig = new THREE.Group();
+    this.xrOrigin = new THREE.Group();
+    this.cockpit = new Cockpit();
+    this.rig.add(this.cockpit.group, this.xrOrigin);
+    this.xrOrigin.add(camera);
+    scene.add(this.rig);
+    this.levers = [this.cockpit.left, this.cockpit.right];
+
+    // Desktop camera (headset pose replaces this in VR).
+    camera.position.set(0, EYE_HEIGHT, 0);
+    camera.rotation.set(-0.3, 0, 0);
+
+    // Red flash when hit.
+    this.flash = new THREE.Mesh(
+      new THREE.SphereGeometry(0.25, 16, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0xff2020,
+        transparent: true,
+        opacity: 0,
+        side: THREE.BackSide,
+        depthTest: false,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    this.flash.renderOrder = 1000;
+    this.flash.visible = false;
+    camera.add(this.flash);
+
+    this.input = createInput(renderer, this.xrOrigin);
+    this.input.on('squeezestart', (h) => this.onSqueezeStart(h));
+    this.input.on('squeezeend', (h) => this.releaseHand(h));
+    this.input.on('disconnected', (h) => this.releaseHand(h));
+    this.input.on('selectstart', (h) => this.onTrigger(h));
+    this.input.on('button', (h, idx) => idx === 5 && this.calibrate());
+    this.input.on('key', (code) => {
+      this.sfx.init();
+      if (code === 'Space') this.onTrigger(null);
+      if (code === 'KeyC') this.calibrate();
+    });
+    window.addEventListener('pointerdown', () => this.sfx.init());
+
+    renderer.xr.addEventListener('sessionstart', () => {
+      this.sfx.init();
+      this.calibrateTimer = 0.5; // wait for a valid head pose
+    });
+    renderer.xr.addEventListener('sessionend', () => {
+      camera.position.set(0, EYE_HEIGHT, 0);
+      camera.rotation.set(-0.3, 0, 0);
+      this.calibrate();
+    });
+
+    this.shells = [];
+    this.enemies = [];
+    this.state = 'title';
+    this.score = 0;
+    this.kills = 0;
+    this.armor = 100;
+    this.reload = 1;
+    this.speed = 0;
+    this.turn = 0;
+    this.spawnTimer = 0;
+    this.flashLevel = 0;
+    this.rumbleTimer = 0;
+    this.radarTimer = 0;
+    this.calibrateTimer = -1;
+    this.deadTime = 0;
+
+    this.calibrate();
+    this.cockpit.banner.show(TITLE, [
+      'SQUEEZE GRIP ON A LEVER HANDLE TO GRAB IT',
+      'BOTH FORWARD: DRIVE   ·   BOTH BACK: REVERSE',
+      'ONE FORWARD, ONE BACK: PIVOT TURN',
+      'TRIGGER: FIRE   ·   B / Y: RECENTER SEAT',
+      '— PULL TRIGGER TO START —',
+    ]);
+  }
+
+  // Shift tracking space so the player's head sits at the cockpit eye point,
+  // facing forward. Works for seated or standing play.
+  calibrate() {
+    const cam = this.camera;
+    _euler.setFromQuaternion(cam.quaternion, 'YXZ');
+    const yaw = _euler.y;
+    this.xrOrigin.rotation.set(0, -yaw, 0);
+    _v1.copy(cam.position).applyAxisAngle(UP, -yaw);
+    this.xrOrigin.position.set(-_v1.x, EYE_HEIGHT - cam.position.y, -_v1.z);
+  }
+
+  // ---------------------------------------------------------------- input
+
+  onSqueezeStart(hand) {
+    const handPos = hand.grip.getWorldPosition(_v1);
+    let best = null;
+    let bestDist = GRAB_RADIUS;
+    for (const lever of this.levers) {
+      if (lever.grabbedBy) continue;
+      const d = lever.handleWorld(_v2).distanceTo(handPos);
+      if (d < bestDist) {
+        best = lever;
+        bestDist = d;
+      }
+    }
+    if (best) {
+      best.grab(hand, handPos);
+      this.input.pulse(hand, 0.6, 40);
+      this.sfx.clunk();
+    }
+  }
+
+  releaseHand(hand) {
+    for (const lever of this.levers) if (lever.grabbedBy === hand) lever.release();
+  }
+
+  onTrigger(hand) {
+    this.sfx.init();
+    if (this.state === 'title') return this.start();
+    if (this.state === 'dead') {
+      if (this.deadTime > 1.5) this.start();
+      return;
+    }
+    this.fire(hand);
+  }
+
+  // ---------------------------------------------------------------- game flow
+
+  start() {
+    for (const e of this.enemies) e.dispose(this.scene);
+    for (const s of this.shells) this.scene.remove(s.obj);
+    this.enemies = [];
+    this.shells = [];
+    this.rig.position.set(0, 0, 0);
+    this.rig.rotation.set(0, 0, 0);
+    this.score = 0;
+    this.kills = 0;
+    this.armor = 100;
+    this.reload = 1;
+    this.speed = 0;
+    this.turn = 0;
+    this.spawnTimer = 1.5;
+    this.flashLevel = 0;
+    this.state = 'playing';
+    this.cockpit.banner.hide();
+  }
+
+  die() {
+    this.state = 'dead';
+    this.deadTime = 0;
+    this.flashLevel = 0.7;
+    this.sfx.explosion(0);
+    this.input.connected().forEach((h) => this.input.pulse(h, 1, 600));
+    this.cockpit.banner.show(
+      'TANK DESTROYED',
+      [`FINAL SCORE  ${this.score}`, `ENEMIES DESTROYED  ${this.kills}`, '', '— PULL TRIGGER TO REDEPLOY —'],
+      '#ff5a2a'
+    );
+  }
+
+  get level() {
+    return Math.floor(this.kills / 3);
+  }
+
+  enemyReloadTime() {
+    return Math.max(2.0, 4.5 - this.level * 0.5);
+  }
+
+  spawnEnemy() {
+    const p = this.rig.position;
+    for (let tries = 0; tries < 30; tries++) {
+      const a = Math.random() * TAU;
+      const d = 70 + Math.random() * 40;
+      const x = p.x + Math.sin(a) * d;
+      const z = p.z + Math.cos(a) * d;
+      if (Math.hypot(x, z) > ARENA_RADIUS - 10) continue;
+      if (this.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 5)) continue;
+      const heading = Math.atan2(-(p.x - x), -(p.z - z));
+      const enemy = new Enemy(this.scene, x, z, heading);
+      this.enemies.push(enemy);
+      this.effects.burst(_v1.set(x, 1, z), ENEMY_COLOR, { count: 0, shock: 5, life: 0.8 });
+      return;
+    }
+  }
+
+  // ---------------------------------------------------------------- combat
+
+  fire(hand) {
+    if (this.reload < 1) {
+      this.sfx.dryFire();
+      return;
+    }
+    this.reload = 0;
+    const origin = this.cockpit.barrelTip.getWorldPosition(new THREE.Vector3());
+    const dir = _v2.set(0, 0, -1).applyQuaternion(this.rig.quaternion);
+    this.spawnShell('player', origin, dir.multiplyScalar(PLAYER_SHELL_SPEED));
+    this.effects.burst(origin, 0x9ff6ff, { count: 6, speed: 4, size: 0.4, life: 0.35, shock: 1.5 });
+    this.sfx.fire();
+    for (const h of this.input.connected()) this.input.pulse(h, h === hand ? 1 : 0.6, 120);
+  }
+
+  enemyFire(enemy) {
+    if (this.state !== 'playing') return;
+    const p = enemy.position;
+    const h = enemy.heading;
+    const origin = new THREE.Vector3(p.x - Math.sin(h) * 3.2, 1.25, p.z - Math.cos(h) * 3.2);
+    const target = _v1.set(this.rig.position.x, 1.25, this.rig.position.z);
+    const dir = target.sub(origin).normalize();
+    dir.applyAxisAngle(UP, (Math.random() - 0.5) * 0.06);
+    this.spawnShell('enemy', origin, dir.multiplyScalar(ENEMY_SHELL_SPEED));
+    this.sfx.enemyFire(origin.distanceTo(this.rig.position));
+  }
+
+  spawnShell(owner, origin, vel) {
+    const obj = createShellMesh(owner);
+    obj.position.copy(origin);
+    obj.lookAt(_v1.copy(origin).add(vel));
+    this.scene.add(obj);
+    this.shells.push({ obj, vel: vel.clone(), owner, life: SHELL_LIFE });
+  }
+
+  updateShells(dt) {
+    for (let i = this.shells.length - 1; i >= 0; i--) {
+      const s = this.shells[i];
+      s.life -= dt;
+      // Sub-step so fast shells can't tunnel through targets.
+      const steps = Math.max(1, Math.ceil((s.vel.length() * dt) / 1.0));
+      let hit = null;
+      for (let k = 0; k < steps && !hit; k++) {
+        s.obj.position.addScaledVector(s.vel, dt / steps);
+        hit = this.shellCollision(s);
+      }
+      if (hit || s.life <= 0) {
+        if (hit === 'obstacle' || hit === 'ground') {
+          const color = s.owner === 'player' ? 0x9ff6ff : 0xffa060;
+          this.effects.burst(s.obj.position, color, { count: 6, speed: 6, size: 0.4, life: 0.6, shock: 1.5 });
+          this.sfx.impact(s.obj.position.distanceTo(this.rig.position));
+        }
+        this.scene.remove(s.obj);
+        this.shells.splice(i, 1);
+      }
+    }
+  }
+
+  shellCollision(s) {
+    const p = s.obj.position;
+    if (p.y <= 0.05) return 'ground';
+    for (const o of this.obstacles) {
+      const dx = p.x - o.x;
+      const dz = p.z - o.z;
+      if (dx * dx + dz * dz < o.r * o.r && p.y < o.h) return 'obstacle';
+    }
+    if (s.owner === 'player') {
+      for (const e of this.enemies) {
+        const dx = p.x - e.position.x;
+        const dz = p.z - e.position.z;
+        if (dx * dx + dz * dz < ENEMY_HIT_RADIUS * ENEMY_HIT_RADIUS && p.y < 3) {
+          this.killEnemy(e);
+          return 'enemy';
+        }
+      }
+    } else if (this.state === 'playing') {
+      const dx = p.x - this.rig.position.x;
+      const dz = p.z - this.rig.position.z;
+      if (dx * dx + dz * dz < PLAYER_HIT_RADIUS * PLAYER_HIT_RADIUS && p.y < 3) {
+        this.playerHit();
+        return 'player';
+      }
+    }
+    return null;
+  }
+
+  killEnemy(enemy) {
+    this.enemies.splice(this.enemies.indexOf(enemy), 1);
+    enemy.dispose(this.scene);
+    const pos = _v1.copy(enemy.position).setY(1);
+    this.effects.burst(pos, ENEMY_COLOR, { count: 28, speed: 14, size: 1.2, life: 1.8, shock: 8 });
+    this.sfx.explosion(pos.distanceTo(this.rig.position));
+    this.score += KILL_SCORE;
+    this.kills++;
+    this.spawnTimer = Math.max(this.spawnTimer, 2.5);
+  }
+
+  playerHit() {
+    this.armor = Math.max(0, this.armor - HIT_DAMAGE);
+    this.flashLevel = 0.6;
+    this.sfx.hit();
+    for (const h of this.input.connected()) this.input.pulse(h, 1, 250);
+    if (this.armor <= 0) this.die();
+  }
+
+  // ---------------------------------------------------------------- movement
+
+  // Push a circle out of obstacles, other tanks and the arena edge.
+  resolveCircle(p, r, self) {
+    let hit = false;
+    const pushOut = (ox, oz, min) => {
+      const dx = p.x - ox;
+      const dz = p.z - oz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= min * min) return;
+      const d = Math.sqrt(d2) || 0.001;
+      const k = (min - d) / d;
+      p.x += dx * k;
+      p.z += dz * k;
+      hit = true;
+    };
+    for (const o of this.obstacles) pushOut(o.x, o.z, r + o.r);
+    for (const e of this.enemies) if (e !== self) pushOut(e.position.x, e.position.z, r + e.radius);
+    if (self) pushOut(this.rig.position.x, this.rig.position.z, r + PLAYER_RADIUS);
+
+    const len = Math.hypot(p.x, p.z);
+    if (len > ARENA_RADIUS) {
+      p.x *= ARENA_RADIUS / len;
+      p.z *= ARENA_RADIUS / len;
+      hit = true;
+    }
+    return hit;
+  }
+
+  updateLevers(dt) {
+    const k = this.input.keys;
+    this.cockpit.left.keyTarget = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
+    this.cockpit.right.keyTarget =
+      (k.has('ArrowUp') || k.has('KeyI') ? 1 : 0) - (k.has('ArrowDown') || k.has('KeyK') ? 1 : 0);
+
+    const handPositions = this.input.connected().map((h) => h.grip.getWorldPosition(new THREE.Vector3()));
+    for (const lever of this.levers) {
+      const handle = lever.handleWorld(_v1);
+      const near = !lever.grabbedBy && handPositions.some((hp) => hp.distanceTo(handle) < GRAB_RADIUS * 1.4);
+      const grabPos = lever.grabbedBy ? lever.grabbedBy.grip.getWorldPosition(_v2) : null;
+      lever.update(dt, grabPos, near);
+    }
+  }
+
+  drive(dt) {
+    const L = this.cockpit.left.value;
+    const R = this.cockpit.right.value;
+    this.speed = damp(this.speed, ((L + R) / 2) * MAX_SPEED, 2.5, dt);
+    this.turn = damp(this.turn, ((R - L) / 2) * MAX_TURN, 4, dt);
+
+    this.rig.rotation.y += this.turn * dt;
+    const h = this.rig.rotation.y;
+    const p = this.rig.position;
+    p.x -= Math.sin(h) * this.speed * dt;
+    p.z -= Math.cos(h) * this.speed * dt;
+
+    if (this.resolveCircle(p, PLAYER_RADIUS, null) && Math.abs(this.speed) > 3) {
+      this.sfx.bump();
+      for (const h of this.input.connected()) this.input.pulse(h, 0.8, 150);
+      this.speed *= 0.3;
+    }
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  update(dt, time) {
+    this.input.update();
+
+    if (this.calibrateTimer > 0) {
+      this.calibrateTimer -= dt;
+      if (this.calibrateTimer <= 0) this.calibrate();
+    }
+
+    this.updateLevers(dt);
+
+    if (this.state === 'playing') {
+      this.drive(dt);
+      const maxEnemies = Math.min(1 + this.level, MAX_ENEMIES);
+      if (this.enemies.length < maxEnemies) {
+        this.spawnTimer -= dt;
+        if (this.spawnTimer <= 0) {
+          this.spawnEnemy();
+          this.spawnTimer = 4;
+        }
+      }
+    } else {
+      this.speed = damp(this.speed, 0, 3, dt);
+      this.turn = damp(this.turn, 0, 3, dt);
+    }
+
+    if (this.state !== 'title') for (const e of this.enemies) e.update(dt, this);
+    this.updateShells(dt);
+    this.effects.update(dt);
+
+    this.reload = Math.min(1, this.reload + dt / RELOAD_TIME);
+    this.deadTime += dt;
+    this.skyline.position.set(this.rig.position.x, 0, this.rig.position.z);
+
+    // Damage flash
+    this.flashLevel = damp(this.flashLevel, this.state === 'dead' ? 0.25 : 0, 3, dt);
+    this.flash.material.opacity = this.flashLevel;
+    this.flash.visible = this.flashLevel > 0.01;
+
+    // Engine sound + rumble through the hands holding the levers
+    const throttle = this.state === 'playing' ? Math.min(1, Math.abs(this.speed) / MAX_SPEED + Math.abs(this.turn)) : 0;
+    this.sfx.setEngine(throttle);
+    this.rumbleTimer -= dt;
+    if (this.rumbleTimer <= 0) {
+      this.rumbleTimer = 0.1;
+      for (const lever of this.levers) {
+        if (lever.grabbedBy) this.input.pulse(lever.grabbedBy, 0.03 + 0.2 * throttle, 100);
+      }
+    }
+
+    this.updateDisplays(dt, time);
+  }
+
+  updateDisplays(dt, time) {
+    const p = this.rig.position;
+    const h = this.rig.rotation.y;
+
+    let lock = false;
+    for (const e of this.enemies) {
+      const dx = e.position.x - p.x;
+      const dz = e.position.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      const err = wrapAngle(Math.atan2(-dx, -dz) - h);
+      if (Math.cos(err) > 0 && Math.abs(dist * Math.sin(err)) < 2 && dist < 200) lock = true;
+    }
+    this.cockpit.setLock(lock && this.state === 'playing');
+
+    this.cockpit.hud.draw({
+      score: this.score,
+      armor: this.armor,
+      reload: this.reload,
+      lock: lock && this.state === 'playing',
+      hostiles: this.enemies.length,
+    });
+
+    this.radarTimer -= dt;
+    if (this.radarTimer <= 0) {
+      this.radarTimer = 1 / 20;
+      this.cockpit.radar.draw(h, p, this.enemies, time);
+    }
+  }
+}
