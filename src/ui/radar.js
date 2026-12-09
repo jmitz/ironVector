@@ -10,7 +10,7 @@ export class Radar {
   }
 
   // Heading-up display: the tank's forward direction is always "up".
-  draw(heading, origin, enemies, time, turretYaw = 0) {
+  draw(heading, origin, enemies, time, turretYaw = 0, obstacles = []) {
     const { ctx } = this;
     const c = 128;
     const R = 120;
@@ -28,6 +28,30 @@ export class Radar {
       ctx.arc(c, c, r, 0, TAU);
       ctx.stroke();
     }
+
+    // Obstacles, at their real (collision) size, clipped to the radar disc.
+    const cosH = Math.cos(heading);
+    const sinH = Math.sin(heading);
+    const px = R / RANGE;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(c, c, R, 0, TAU);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(154, 92, 255, 0.25)';
+    ctx.strokeStyle = '#9a5cff';
+    ctx.lineWidth = 2;
+    for (const o of obstacles) {
+      const dx = o.x - origin.x;
+      const dz = o.z - origin.z;
+      if (Math.abs(dx) > RANGE + o.r || Math.abs(dz) > RANGE + o.r) continue;
+      const lx = dx * cosH - dz * sinH;
+      const lz = dx * sinH + dz * cosH;
+      ctx.beginPath();
+      ctx.arc(c + lx * px, c + lz * px, Math.max(2, o.r * px), 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
 
     // Field-of-view wedge
     ctx.strokeStyle = '#1a8a99';

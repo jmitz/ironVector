@@ -803,7 +803,7 @@ export class Game {
     this.radarTimer -= dt;
     if (this.radarTimer <= 0) {
       this.radarTimer = 1 / 20;
-      this.cockpit.radar.draw(h, p, this.enemies, time, turret.yaw);
+      this.cockpit.radar.draw(h, p, this.enemies, time, turret.yaw, this.obstacles);
     }
   }
 }
