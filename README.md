@@ -1,4 +1,4 @@
-# battleZone
+# Iron Vector
 
 A web-based VR tank combat game for Meta Quest headsets, built with [Three.js](https://threejs.org) and WebXR.
 Wireframe vector graphics; you drive from inside the cockpit with two physical drive levers.
@@ -68,3 +68,7 @@ docs/         design notes
 npm run build     # outputs to dist/
 npm run preview   # serve the production build
 ```
+
+## Credits
+
+Code written by **Claude Opus 5.5** (Anthropic), using [Claude Code](https://claude.com/claude-code).
