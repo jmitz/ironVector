@@ -5,7 +5,8 @@ import { XRControllerModelFactory } from 'three/examples/jsm/webxr/XRControllerM
 // Events (subscribe with input.on):
 //   squeezestart / squeezeend (hand)   grip button
 //   selectstart (hand)                 trigger
-//   button (hand, index)               face buttons: 4 = A/X, 5 = B/Y
+//   button (hand, index)               any other button: 3 = thumbstick click,
+//                                      4 = A/X, 5 = B/Y, higher = menu etc.
 //   disconnected (hand)
 //   key (code)                         keyboard key pressed
 export function createInput(renderer, parent) {
@@ -51,7 +52,8 @@ export function createInput(renderer, parent) {
     for (const hand of hands) {
       const gp = hand.source?.gamepad;
       if (!gp) continue;
-      for (const idx of [4, 5]) {
+      // 0 and 1 (trigger, grip) arrive as select/squeeze events instead.
+      for (let idx = 2; idx < gp.buttons.length; idx++) {
         const pressed = !!gp.buttons[idx]?.pressed;
         if (pressed && !hand.prev[idx]) emit('button', hand, idx);
         hand.prev[idx] = pressed;

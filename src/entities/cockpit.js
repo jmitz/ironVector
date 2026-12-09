@@ -5,6 +5,7 @@ import { wire, segments } from '../utils/wire.js';
 import { Radar } from '../ui/radar.js';
 import { Hud } from '../ui/hud.js';
 import { Banner } from '../ui/banner.js';
+import { Menu } from '../ui/menu.js';
 
 // The cockpit's origin is the driver's eye point. It is placed at this
 // height above the ground in the tank, and the XR origin is shifted so the
@@ -26,10 +27,9 @@ export class Cockpit {
     this.buildHull();
 
     this.left = new Lever();
-    this.left.base.position.set(-0.23, -0.85, -0.3);
     this.right = new Lever();
-    this.right.base.position.set(0.23, -0.85, -0.3);
     this.group.add(this.left.base, this.right.base);
+    this.applyLeverSettings({ leverHeight: 0, leverDistance: 0, leverThrow: 32 });
 
     // Dashboard with radar, tilted toward the driver.
     const dash = wire(new THREE.BoxGeometry(0.36, 0.02, 0.26), EDGE, { fill: WALL });
@@ -47,7 +47,15 @@ export class Cockpit {
     this.hud.mesh.position.set(0, -0.3, -1.22);
     this.banner = new Banner();
     this.banner.mesh.position.set(0, 0.0, -1.2);
-    this.group.add(this.hud.mesh, this.banner.mesh);
+    this.menu = new Menu();
+    this.menu.mesh.position.set(0, -0.02, -1.0);
+    this.group.add(this.hud.mesh, this.banner.mesh, this.menu.mesh);
+    // Screens can be swung around the driver, so draw them over the cabin
+    // walls; remember where they started for recentering.
+    for (const panel of [this.banner, this.menu]) {
+      panel.mesh.material.depthTest = false;
+      panel.home = panel.mesh.position.clone();
+    }
 
     this.turret = new Turret();
     this.turret.yawGroup.position.set(0, DECK_TOP, -2.4);
@@ -120,6 +128,41 @@ export class Cockpit {
       frame.push(new THREE.Vector3(x * inset, WIN_BOTTOM, z * inset), new THREE.Vector3(x * inset, WIN_TOP, z * inset));
     }
     this.group.add(segments(frame, BRIGHT));
+  }
+
+  // Lever placement from the settings menu.
+  applyLeverSettings({ leverHeight, leverDistance, leverThrow }) {
+    const PIVOT_Y = -0.85; // default pivot height (handle ~49 cm below the eyes)
+    const PIVOT_Z = -0.3; // default pivot distance in front of the eyes
+    const FLOOR_Y = -1.0;
+    for (const [lever, x] of [
+      [this.left, -0.23],
+      [this.right, 0.23],
+    ]) {
+      const y = PIVOT_Y + leverHeight;
+      lever.base.position.set(x, y, PIVOT_Z - leverDistance);
+      lever.setPedestalHeight(y - FLOOR_Y);
+      lever.setThrow(leverThrow);
+    }
+  }
+
+  // Put a screen at (yaw, pitch, radius) around the eye, facing the eye.
+  placePanel(panel, yaw, pitch, radius) {
+    const c = Math.cos(pitch);
+    panel.mesh.position.set(-Math.sin(yaw) * c * radius, Math.sin(pitch) * radius, -Math.cos(yaw) * c * radius);
+    panel.mesh.lookAt(this.group.localToWorld(new THREE.Vector3(0, 0, 0)));
+  }
+
+  resetPanels() {
+    for (const panel of [this.banner, this.menu]) {
+      panel.mesh.position.copy(panel.home);
+      panel.mesh.rotation.set(0, 0, 0);
+    }
+  }
+
+  // Screens that can be pointed at and grabbed.
+  get panels() {
+    return [this.banner, this.menu].filter((p) => p.mesh.visible);
   }
 
   buildHull() {

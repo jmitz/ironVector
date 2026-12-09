@@ -6,7 +6,8 @@ import { createShellMesh } from './entities/shell.js';
 import { Enemy, ENEMY_COLOR } from './entities/enemy.js';
 import { Cockpit, EYE_HEIGHT } from './entities/cockpit.js';
 import { createWorld, ARENA_RADIUS } from './scenes/world.js';
-import { damp, TAU } from './utils/math.js';
+import { damp, clamp, wrapAngle, TAU } from './utils/math.js';
+import { DEFAULTS, loadSettings, saveSettings, stepSetting } from './systems/settings.js';
 
 const TITLE = 'IRON VECTOR';
 
@@ -30,6 +31,14 @@ const MAX_ENEMIES = 4;
 // (enemies already on the field + 1): the 2nd spawns twice as far, the 3rd 3x...
 const SPAWN_MIN = 100;
 const SPAWN_MAX = 140;
+
+// Grabbed screens orbit the driver's eye at a fixed distance, within this pitch.
+const PANEL_PITCH_LIMIT = THREE.MathUtils.degToRad(55);
+const POINTER_LENGTH = 1.5;
+const POINTER_IDLE = 0x1a8a99; // not on a screen
+const POINTER_ON_SCREEN = 0x3fefff; // grip will grab this screen
+const POINTER_DRAGGING = 0xffb040;
+const DEBUG = new URLSearchParams(location.search).has('debug');
 
 // Head aiming
 const AIM_DISTANCE = 60; // gun converges on the point this far along your gaze
@@ -75,7 +84,8 @@ export class Game {
       if (renderer.xr.isPresenting) return;
       const mx = (e.clientX / window.innerWidth) * 2 - 1;
       const my = (e.clientY / window.innerHeight) * 2 - 1;
-      camera.rotation.set(-0.15 - my * 0.5, -mx * 1.4, 0);
+      this.mouse = new THREE.Vector2(mx, -my);
+      if (!this.menuOpen) camera.rotation.set(-0.15 - my * 0.5, -mx * 1.4, 0);
     });
 
     // Red flash when hit.
@@ -95,18 +105,32 @@ export class Game {
     this.flash.visible = false;
     camera.add(this.flash);
 
+    this.settings = loadSettings();
+    this.cockpit.applyLeverSettings(this.settings);
+    this.menuOpen = false;
+    this.bannerWasVisible = false;
+    this.panelDrag = null;
+    this.raycaster = new THREE.Raycaster();
+    this.mouse = null; // desktop mouse position (NDC) for menu hover
+
     this.input = createInput(renderer, this.xrOrigin);
+    this.createPointers();
     this.input.on('squeezestart', (h) => this.onSqueezeStart(h));
     this.input.on('squeezeend', (h) => this.releaseHand(h));
     this.input.on('disconnected', (h) => this.releaseHand(h));
     this.input.on('selectstart', (h) => this.onTrigger(h));
-    this.input.on('button', (h, idx) => idx === 5 && this.calibrate());
+    this.input.on('button', (h, idx) => this.onButton(h, idx));
     this.input.on('key', (code) => {
       this.sfx.init();
-      if (code === 'Space') this.onTrigger(null);
+      if (code === 'Space' && !this.menuOpen) this.onTrigger(null);
       if (code === 'KeyC') this.calibrate();
+      if (code === 'KeyM') this.toggleMenu();
+      if (code === 'Escape' && this.menuOpen) this.closeMenu();
     });
-    window.addEventListener('pointerdown', () => this.sfx.init());
+    window.addEventListener('pointerdown', (e) => {
+      this.sfx.init();
+      if (!renderer.xr.isPresenting) this.onDesktopClick(e);
+    });
 
     renderer.xr.addEventListener('sessionstart', () => {
       this.sfx.init();
@@ -140,9 +164,30 @@ export class Game {
       'SQUEEZE GRIP ON A LEVER HANDLE TO GRAB IT',
       'BOTH FORWARD: DRIVE   ·   BOTH BACK: REVERSE',
       'ONE FORWARD, ONE BACK: PIVOT TURN',
-      'TRIGGER: FIRE   ·   B / Y: RECENTER SEAT',
+      'LOOK TO AIM   ·   TRIGGER: FIRE',
+      'B / Y: RECENTER SEAT   ·   LEFT MENU BUTTON: SETTINGS',
+      'GRIP WHILE POINTING AT THIS SCREEN TO MOVE IT',
       '— PULL TRIGGER TO START —',
     ]);
+  }
+
+  // Laser pointer per controller, shown while a screen is up.
+  createPointers() {
+    const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
+    const dotGeo = new THREE.SphereGeometry(0.008, 8, 6);
+    const dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, depthTest: false });
+    for (const hand of this.input.hands) {
+      // Per-hand material: the ray's color shows what the grip will do.
+      hand.rayMat = new THREE.LineBasicMaterial({ color: POINTER_IDLE, transparent: true, opacity: 0.8, fog: false });
+      hand.ray = new THREE.Line(lineGeo, hand.rayMat);
+      hand.ray.visible = false;
+      hand.controller.add(hand.ray);
+      hand.dot = new THREE.Mesh(dotGeo, dotMat);
+      hand.dot.renderOrder = 1001;
+      hand.dot.visible = false;
+      this.scene.add(hand.dot);
+      hand.uiHit = null;
+    }
   }
 
   // Shift tracking space so the player's head sits at the cockpit eye point,
@@ -155,11 +200,17 @@ export class Game {
     this.xrOrigin.rotation.set(0, -yaw, 0);
     _v1.copy(cam.position).applyAxisAngle(UP, -yaw);
     this.xrOrigin.position.set(-_v1.x, EYE_HEIGHT - cam.position.y, -_v1.z);
+    this.panelDrag = null;
+    this.cockpit.resetPanels();
   }
 
   // ---------------------------------------------------------------- input
 
   onSqueezeStart(hand) {
+    // Pointing at a screen wins over a nearby lever: while pointing ahead,
+    // a seated player's hand is usually within reach of a lever handle.
+    if (hand.uiHit && !this.panelDrag && this.grabPanel(hand)) return;
+
     const handPos = hand.grip.getWorldPosition(_v1);
     let best = null;
     let bestDist = GRAB_RADIUS;
@@ -171,6 +222,7 @@ export class Game {
         bestDist = d;
       }
     }
+    if (DEBUG) console.log(`[grip] ${hand.handedness} screen=${!!hand.uiHit} lever=${best ? bestDist.toFixed(3) : 'none'}`);
     if (best) {
       best.grab(hand, handPos);
       this.input.pulse(hand, 0.6, 40);
@@ -178,18 +230,179 @@ export class Game {
     }
   }
 
+  grabPanel(hand) {
+    const panel = hand.uiHit.panel;
+    const radius = panel.mesh.position.length();
+    const head = this.camera.position.clone(); // tracking space
+    const hit = this.trackingRayOnSphere(hand, head, radius);
+    if (DEBUG) console.log(`[grip] ${hand.handedness} grab screen r=${radius.toFixed(2)} hit=${!!hit}`);
+    if (!hit) return false;
+    const theta = this.xrOrigin.rotation.y;
+    this.panelDrag = {
+      hand,
+      panel,
+      radius,
+      head, // pivot for turning the cockpit, in tracking space
+      eye: head.clone().applyAxisAngle(UP, theta).add(this.xrOrigin.position), // same point in the tank
+      startTheta: theta,
+      startHit: toSpherical(hit),
+      startPanel: toSpherical(panel.mesh.position),
+    };
+    this.input.pulse(hand, 0.5, 40);
+    this.sfx.clunk();
+    return true;
+  }
+
   releaseHand(hand) {
     for (const lever of this.levers) if (lever.grabbedBy === hand) lever.release();
+    if (this.panelDrag?.hand === hand) this.panelDrag = null;
+  }
+
+  onButton(hand, idx) {
+    if (DEBUG) console.log(`[input] ${hand.handedness} button ${idx}`);
+    if (idx === 5) this.calibrate();
+    // Left controller menu button (index varies by runtime; 6 is the thumbrest
+    // sensor). Left thumbstick click also opens the menu as a fallback.
+    if (hand.handedness === 'left' && (idx === 3 || idx >= 7)) this.toggleMenu();
   }
 
   onTrigger(hand) {
     this.sfx.init();
+    if (this.menuOpen) {
+      if (hand?.uiHit?.panel === this.cockpit.menu) this.onMenuClick(hand.uiHit.id, hand);
+      return;
+    }
     if (this.state === 'title') return this.start();
     if (this.state === 'dead') {
       if (this.deadTime > 1.5) this.start();
       return;
     }
     this.fire(hand);
+  }
+
+  // ---------------------------------------------------------------- menu
+
+  toggleMenu() {
+    if (this.menuOpen) this.closeMenu();
+    else this.openMenu();
+  }
+
+  openMenu() {
+    this.menuOpen = true;
+    this.bannerWasVisible = this.cockpit.banner.mesh.visible;
+    this.cockpit.banner.hide();
+    this.cockpit.menu.show(this.settings);
+    if (!this.renderer.xr.isPresenting) this.camera.rotation.set(-0.02, 0, 0); // face the menu
+    this.sfx.clunk();
+  }
+
+  closeMenu() {
+    this.menuOpen = false;
+    this.cockpit.menu.hide();
+    if (this.bannerWasVisible) this.cockpit.banner.restore();
+    this.sfx.clunk();
+  }
+
+  onMenuClick(id, hand) {
+    if (!id) return;
+    if (id === 'close') return this.closeMenu();
+    if (id === 'reset') Object.assign(this.settings, DEFAULTS);
+    else {
+      const [key, dir] = id.split(':');
+      stepSetting(this.settings, key, Number(dir));
+    }
+    this.cockpit.applyLeverSettings(this.settings);
+    saveSettings(this.settings);
+    this.cockpit.menu.draw();
+    if (hand) this.input.pulse(hand, 0.3, 25);
+    this.sfx.dryFire();
+  }
+
+  // Which screen (and menu button) a ray points at.
+  raycastPanels() {
+    const panels = this.cockpit.panels;
+    if (!panels.length) return null;
+    const hit = this.raycaster.intersectObjects(panels.map((p) => p.mesh), false)[0];
+    if (!hit) return null;
+    const panel = panels.find((p) => p.mesh === hit.object);
+    return { panel, point: hit.point, distance: hit.distance, id: panel.hitTest?.(hit.uv) ?? null };
+  }
+
+  updatePointers() {
+    const anyPanel = this.cockpit.panels.length > 0;
+    let hoverId = null;
+    for (const hand of this.input.hands) {
+      hand.uiHit = null;
+      const active = anyPanel && !!hand.source;
+      if (active) {
+        hand.controller.updateWorldMatrix(true, false);
+        const origin = hand.controller.getWorldPosition(_v1);
+        const dir = _v2.set(0, 0, -1).applyQuaternion(hand.controller.getWorldQuaternion(_q));
+        this.raycaster.set(origin, dir);
+        hand.uiHit = this.raycastPanels();
+        if (hand.uiHit?.id) hoverId = hand.uiHit.id;
+      }
+      hand.ray.scale.z = hand.uiHit ? hand.uiHit.distance : POINTER_LENGTH;
+      hand.dot.visible = active && !!hand.uiHit;
+      if (hand.uiHit) hand.dot.position.copy(hand.uiHit.point);
+      const dragging = this.panelDrag?.hand === hand;
+      hand.ray.visible = active || dragging;
+      hand.rayMat.color.setHex(dragging ? POINTER_DRAGGING : hand.uiHit ? POINTER_ON_SCREEN : POINTER_IDLE);
+    }
+    // Desktop: hover with the mouse.
+    if (!this.renderer.xr.isPresenting && this.menuOpen && this.mouse) {
+      this.raycaster.setFromCamera(this.mouse, this.camera);
+      hoverId = this.raycastPanels()?.id ?? hoverId;
+    }
+    this.cockpit.menu.setHover(hoverId);
+  }
+
+  onDesktopClick(e) {
+    const ndc = new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = this.raycastPanels();
+    if (!hit) return;
+    if (hit.panel === this.cockpit.menu) this.onMenuClick(hit.id, null);
+    else this.onTrigger(null);
+  }
+
+  // Where a controller's ray meets a sphere around the head, worked out in
+  // tracking space (the headset's own coordinates) so it isn't affected by
+  // turning the cockpit mid-drag. Returns the hit point relative to the head.
+  trackingRayOnSphere(hand, head, radius) {
+    const o = _v1.copy(hand.controller.position).sub(head);
+    const d = _v2.set(0, 0, -1).applyQuaternion(hand.controller.quaternion);
+    const b = o.dot(d);
+    const c = o.lengthSq() - radius * radius;
+    const disc = b * b - c;
+    if (disc < 0) return null;
+    const t = -b + Math.sqrt(disc); // far intersection (the hand is inside the sphere)
+    return t > 0 ? o.clone().addScaledVector(d, t) : null;
+  }
+
+  // Dragging a screen sideways turns the whole cockpit around the player's
+  // head, carrying the screen with it; dragging up/down tilts just the screen
+  // (tilting the cockpit would tilt the horizon).
+  updatePanelDrag() {
+    const drag = this.panelDrag;
+    if (!drag) return;
+    if (!drag.panel.mesh.visible) {
+      this.panelDrag = null;
+      return;
+    }
+    const hit = this.trackingRayOnSphere(drag.hand, drag.head, drag.radius);
+    if (!hit) return;
+    const now = toSpherical(hit);
+
+    // Turning tracking space by -dYaw makes the cockpit (and screen) swing by
+    // +dYaw as seen by the player. Re-place the origin so the pivot point (the
+    // head at grab time) stays at the driver's eye.
+    const theta = drag.startTheta - wrapAngle(now.yaw - drag.startHit.yaw);
+    this.xrOrigin.rotation.y = theta;
+    this.xrOrigin.position.copy(drag.eye).sub(_v3.copy(drag.head).applyAxisAngle(UP, theta));
+
+    const pitch = clamp(drag.startPanel.pitch + now.pitch - drag.startHit.pitch, -PANEL_PITCH_LIMIT, PANEL_PITCH_LIMIT);
+    this.cockpit.placePanel(drag.panel, drag.startPanel.yaw, pitch, drag.radius);
   }
 
   // ---------------------------------------------------------------- game flow
@@ -472,7 +685,19 @@ export class Game {
       if (this.calibrateTimer <= 0) this.calibrate();
     }
 
+    this.updatePointers();
+    this.updatePanelDrag();
     this.updateLevers(dt);
+
+    // The settings menu pauses the game (levers stay live to try changes).
+    if (this.menuOpen) {
+      this.sfx.setEngine(0);
+      this.sfx.setTurret(0);
+      this.effects.update(dt);
+      this.updateDisplays(dt, time);
+      return;
+    }
+
     this.updateTurret(dt);
 
     if (this.state === 'playing') {
@@ -551,4 +776,11 @@ export class Game {
       this.cockpit.radar.draw(h, p, this.enemies, time, turret.yaw);
     }
   }
+}
+
+// Direction of a cockpit-local point from the eye: yaw 0 = straight ahead,
+// positive yaw = left, positive pitch = up.
+function toSpherical(v) {
+  const r = v.length();
+  return { yaw: Math.atan2(-v.x, -v.z), pitch: Math.asin(clamp(v.y / r, -1, 1)) };
 }

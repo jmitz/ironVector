@@ -3,7 +3,7 @@ import { createCanvasPanel } from './canvasPanel.js';
 // Large message panel in the cockpit window (title / game over).
 export class Banner {
   constructor() {
-    Object.assign(this, createCanvasPanel(1.3, 0.5, 1024, 394));
+    Object.assign(this, createCanvasPanel(1.3, 0.585, 1024, 460));
     this.mesh.renderOrder = 950;
   }
 
@@ -37,5 +37,10 @@ export class Banner {
 
   hide() {
     this.mesh.visible = false;
+  }
+
+  // Show again with its current contents (e.g. after closing the menu).
+  restore() {
+    this.mesh.visible = true;
   }
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, damp } from '../utils/math.js';
 import { wire } from '../utils/wire.js';
 
-export const LEVER_MAX = THREE.MathUtils.degToRad(32);
+const DEFAULT_THROW = THREE.MathUtils.degToRad(32);
 const LENGTH = 0.36;
 const DEADZONE = 0.1;
 
@@ -16,6 +16,7 @@ export class Lever {
     this.pivot = new THREE.Group();
     this.base.add(this.pivot);
 
+    this.maxAngle = DEFAULT_THROW; // throw: travel from neutral to full speed
     this.angle = 0;
     this.value = 0; // -1..1 after deadzone
     this.keyTarget = 0;
@@ -39,10 +40,25 @@ export class Lever {
     this.pivot.add(shaft, this.handle);
 
     // Housing with a slot, and a pedestal down to the cockpit floor.
-    const slot = wire(new THREE.BoxGeometry(0.06, 0.03, 0.3), 0x33e6ff, { fill: 0x111820 });
-    const pedestal = wire(new THREE.BoxGeometry(0.1, 0.15, 0.32), 0x1a8a99, { fill: 0x0a1016 });
-    pedestal.position.y = -0.09;
-    this.base.add(slot, pedestal);
+    this.slot = wire(new THREE.BoxGeometry(0.06, 0.03, 0.3), 0x33e6ff, { fill: 0x111820 });
+    // Unit-height pedestal, scaled to reach the floor (see setPedestalHeight).
+    this.pedestal = wire(new THREE.BoxGeometry(0.1, 1, 0.32), 0x1a8a99, { fill: 0x0a1016 });
+    this.base.add(this.slot, this.pedestal);
+    this.setPedestalHeight(0.15);
+  }
+
+  setThrow(degrees) {
+    this.maxAngle = THREE.MathUtils.degToRad(degrees);
+    this.angle = clamp(this.angle, -this.maxAngle, this.maxAngle);
+    // Slot length follows how far the handle travels.
+    this.slot.scale.z = Math.sin(this.maxAngle) / Math.sin(DEFAULT_THROW);
+  }
+
+  // Height from the pivot down to the cockpit floor.
+  setPedestalHeight(h) {
+    const height = Math.max(0.02, h);
+    this.pedestal.scale.y = height;
+    this.pedestal.position.y = -0.015 - height / 2;
   }
 
   handleWorld(target) {
@@ -67,14 +83,14 @@ export class Lever {
 
   update(dt, handPos, near) {
     if (this.grabbedBy && handPos) {
-      this.angle = clamp(this.angleFromHand(handPos) - this.grabOffset, -LEVER_MAX, LEVER_MAX);
+      this.angle = clamp(this.angleFromHand(handPos) - this.grabOffset, -this.maxAngle, this.maxAngle);
     } else {
       // Spring back to neutral (or follow keyboard input).
-      this.angle = damp(this.angle, this.keyTarget * LEVER_MAX, 8, dt);
+      this.angle = damp(this.angle, this.keyTarget * this.maxAngle, 8, dt);
     }
     this.pivot.rotation.x = -this.angle;
 
-    const raw = this.angle / LEVER_MAX;
+    const raw = this.angle / this.maxAngle;
     const mag = Math.abs(raw);
     this.value = mag < DEADZONE ? 0 : (Math.sign(raw) * (mag - DEADZONE)) / (1 - DEADZONE);
 

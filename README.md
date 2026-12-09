@@ -12,14 +12,19 @@ Wireframe vector graphics; you drive from inside the cockpit with two physical d
 | Push / pull right lever | Right tread forward / reverse |
 | **Look** at a target | Turret follows your gaze (±75° traverse) |
 | **Trigger** (either hand) | Fire cannon / start / redeploy |
-| **B** or **Y** | Recenter seat (puts your head at the driver's eye point) |
+| **B** or **Y** | Recenter seat (puts your head at the driver's eye point) and bring screens back in front |
+| **Left menu button** (or left thumbstick click) | Open / close the settings menu |
+| **Point + trigger** at the menu | Adjust lever height, distance and throw |
+| **Point + grip** at any screen | Grab it and swing it around you (title, menu, game over) |
 
 Both levers forward drives straight, both back reverses, opposite directions pivot in place.
 A released lever springs back to neutral, stopping that tread.
 The turret slews at a limited speed, so the gunsight trails your gaze; fire when it turns red (TARGET LOCK).
 Looking down at the dashboard or levers holds the turret where it is.
+The settings menu pauses the game but leaves the levers live so you can try each change.
+Lever settings are saved in the browser and kept between visits.
 
-**Desktop testing:** `W`/`S` left lever, `↑`/`↓` (or `I`/`K`) right lever, `Space` fire, mouse to look/aim.
+**Desktop testing:** `W`/`S` left lever, `↑`/`↓` (or `I`/`K`) right lever, `Space` fire, mouse to look/aim, `M` settings menu (click to adjust).
 Add `?debug` to the URL to expose `window.game` in the console.
 
 ## Play
