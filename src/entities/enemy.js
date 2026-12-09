@@ -27,6 +27,11 @@ function buildMesh() {
   add(turretGeo, 0, 1.5, 0.1).rotation.y = Math.PI;
   add(barrelGeo, 0, 1.55, -1.6);
   add(finGeo, 0, 2.0, 0.5);
+  // Muzzle point at the end of the barrel; shells are fired from here.
+  const muzzle = new THREE.Object3D();
+  muzzle.position.set(0, 1.55, -2.85);
+  g.add(muzzle);
+  g.userData.muzzle = muzzle;
   return g;
 }
 
@@ -36,6 +41,7 @@ export class Enemy {
     this.mesh.position.set(x, 0, z);
     this.heading = heading;
     this.mesh.rotation.y = heading;
+    this.muzzle = this.mesh.userData.muzzle;
     scene.add(this.mesh);
 
     this.radius = 2.4;
@@ -80,7 +86,7 @@ export class Enemy {
 
     this.cooldown -= dt;
     const aimError = Math.abs(wrapAngle(direct - this.heading));
-    if (this.cooldown <= 0 && aimError < 0.06 && dist < 100) {
+    if (this.cooldown <= 0 && aimError < 0.03 && dist < 100) {
       game.enemyFire(this);
       this.cooldown = game.enemyReloadTime() * (0.8 + Math.random() * 0.4);
     }

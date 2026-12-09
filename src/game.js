@@ -267,22 +267,25 @@ export class Game {
 
   enemyFire(enemy) {
     if (this.state !== 'playing') return;
-    const p = enemy.position;
+    // Fire from the barrel tip along the barrel's direction (the hull heading;
+    // the enemy only fires once it has turned to face the player).
+    enemy.mesh.updateWorldMatrix(true, true);
+    const origin = enemy.muzzle.getWorldPosition(new THREE.Vector3());
     const h = enemy.heading;
-    const origin = new THREE.Vector3(p.x - Math.sin(h) * 3.2, 1.25, p.z - Math.cos(h) * 3.2);
-    const target = _v1.set(this.rig.position.x, 1.25, this.rig.position.z);
-    const dir = target.sub(origin).normalize();
-    dir.applyAxisAngle(UP, (Math.random() - 0.5) * 0.06);
+    const dir = _v1.set(-Math.sin(h), 0, -Math.cos(h));
     this.spawnShell('enemy', origin, dir.multiplyScalar(ENEMY_SHELL_SPEED));
+    this.effects.burst(origin, 0xffb070, { count: 5, speed: 4, size: 0.5, life: 0.4, shock: 2 });
     this.sfx.enemyFire(origin.distanceTo(this.rig.position));
   }
 
   spawnShell(owner, origin, vel) {
+    // Copy first: callers may pass shared scratch vectors.
+    const velocity = vel.clone();
     const obj = createShellMesh(owner);
     obj.position.copy(origin);
-    obj.lookAt(_v1.copy(origin).add(vel));
+    obj.lookAt(origin.clone().add(velocity));
     this.scene.add(obj);
-    this.shells.push({ obj, vel: vel.clone(), owner, life: SHELL_LIFE });
+    this.shells.push({ obj, vel: velocity, owner, life: SHELL_LIFE });
   }
 
   updateShells(dt) {
