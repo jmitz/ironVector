@@ -58,50 +58,68 @@ export class Cockpit {
     this.group.add(light);
   }
 
+  // Cabin with one continuous wraparound window (y -0.4..0.3): across the
+  // front, around the angled front corners and back along both sides, with
+  // no posts. Plan view (x, z), eye at the origin, forward is -z.
   buildCabin() {
-    const panel = (w, h, x, y, z, rx = 0, ry = 0) => {
-      const m = wire(new THREE.PlaneGeometry(w, h), EDGE, { fill: WALL });
-      m.position.set(x, y, z);
-      m.rotation.set(rx, ry, 0);
+    const Y_FLOOR = -1.0;
+    const Y_CEIL = 0.55;
+    const WIN_BOTTOM = -0.4;
+    const WIN_TOP = 0.3;
+
+    // Outline, clockwise from the back-left corner.
+    const backL = [-1.1, 0.7];
+    const winStartL = [-1.1, -0.2]; // rear end of the window on the left
+    const cornerL = [-1.1, -1.0];
+    const frontL = [-0.8, -1.3];
+    const frontR = [0.8, -1.3];
+    const cornerR = [1.1, -1.0];
+    const winEndR = [1.1, -0.2];
+    const backR = [1.1, 0.7];
+
+    // A vertical wall strip between two plan points.
+    const strip = ([x0, z0], [x1, z1], y0, y1) => {
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const m = wire(new THREE.PlaneGeometry(len, y1 - y0), EDGE, { fill: WALL });
+      m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+      m.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
       this.group.add(m);
     };
-    // Front wall around the viewing window (x ±0.95, y -0.4..0.3).
-    panel(2.2, 0.25, 0, 0.425, -1.3);
-    panel(2.2, 0.6, 0, -0.7, -1.3);
-    panel(0.15, 0.7, -1.025, -0.05, -1.3);
-    panel(0.15, 0.7, 1.025, -0.05, -1.3);
-    // Side walls, each with a window (z -1.2..-0.2, y -0.4..0.3) so you can
-    // look and aim the turret beyond the front window.
-    for (const side of [-1, 1]) {
-      const x = 1.1 * side;
-      const ry = (-side * Math.PI) / 2;
-      panel(0.1, 1.55, x, -0.225, -1.25, 0, ry); // front pillar
-      panel(0.9, 1.55, x, -0.225, 0.25, 0, ry); // rear section
-      panel(1.0, 0.25, x, 0.425, -0.7, 0, ry); // above window
-      panel(1.0, 0.6, x, -0.7, -0.7, 0, ry); // below window
-      const wx = x - 0.01 * side;
-      const w = [
-        [-1.2, -0.4],
-        [-0.2, -0.4],
-        [-0.2, 0.3],
-        [-1.2, 0.3],
-      ].map(([z, y]) => new THREE.Vector3(wx, y, z));
-      this.group.add(segments([w[0], w[1], w[1], w[2], w[2], w[3], w[3], w[0]], BRIGHT));
-    }
-    // Ceiling, floor, back.
-    panel(2.2, 2.0, 0, 0.55, -0.3, Math.PI / 2);
-    panel(2.2, 2.0, 0, -1.0, -0.3, -Math.PI / 2);
-    panel(2.2, 1.55, 0, -0.225, 0.7, 0, Math.PI);
 
-    // Bright window frame.
-    const z = -1.29;
-    const c = [
-      [-0.95, -0.4],
-      [0.95, -0.4],
-      [0.95, 0.3],
-      [-0.95, 0.3],
-    ].map(([x, y]) => new THREE.Vector3(x, y, z));
-    this.group.add(segments([c[0], c[1], c[1], c[2], c[2], c[3], c[3], c[0]], BRIGHT));
+    // Window path: wall above and below the glass, nothing in between.
+    const windowPath = [winStartL, cornerL, frontL, frontR, cornerR, winEndR];
+    for (let i = 0; i < windowPath.length - 1; i++) {
+      strip(windowPath[i], windowPath[i + 1], WIN_TOP, Y_CEIL);
+      strip(windowPath[i], windowPath[i + 1], Y_FLOOR, WIN_BOTTOM);
+    }
+    // Solid rear sections of the side walls, and the back wall.
+    strip(backL, winStartL, Y_FLOOR, Y_CEIL);
+    strip(winEndR, backR, Y_FLOOR, Y_CEIL);
+    strip(backR, backL, Y_FLOOR, Y_CEIL);
+
+    // Ceiling and floor follow the angled outline.
+    const outline = [backL, cornerL, frontL, frontR, cornerR, backR];
+    const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, z)));
+    for (const y of [Y_CEIL, Y_FLOOR]) {
+      const geo = new THREE.ShapeGeometry(shape).rotateX(Math.PI / 2).translate(0, y, 0);
+      this.group.add(wire(geo, EDGE, { fill: WALL }));
+    }
+
+    // Bright frame tracing the window's top and bottom edges, pulled in
+    // slightly so it doesn't fight with the wall edges.
+    const inset = 0.995;
+    const frame = [];
+    for (const y of [WIN_BOTTOM, WIN_TOP]) {
+      for (let i = 0; i < windowPath.length - 1; i++) {
+        const [x0, z0] = windowPath[i];
+        const [x1, z1] = windowPath[i + 1];
+        frame.push(new THREE.Vector3(x0 * inset, y, z0 * inset), new THREE.Vector3(x1 * inset, y, z1 * inset));
+      }
+    }
+    for (const [x, z] of [winStartL, winEndR]) {
+      frame.push(new THREE.Vector3(x * inset, WIN_BOTTOM, z * inset), new THREE.Vector3(x * inset, WIN_TOP, z * inset));
+    }
+    this.group.add(segments(frame, BRIGHT));
   }
 
   buildHull() {
