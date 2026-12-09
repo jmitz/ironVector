@@ -22,6 +22,11 @@ Looking down at the dashboard or levers holds the turret where it is.
 **Desktop testing:** `W`/`S` left lever, `↑`/`↓` (or `I`/`K`) right lever, `Space` fire, mouse to look/aim.
 Add `?debug` to the URL to expose `window.game` in the console.
 
+## Play
+
+**https://jmitz.github.io/ironVector/** — open in the Quest Browser and tap **Enter VR**.
+Deployed automatically by GitHub Actions on every push to `main`.
+
 ## Getting started
 
 ```bash
