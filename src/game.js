@@ -26,6 +26,10 @@ const PLAYER_HIT_RADIUS = 2.2;
 const HIT_DAMAGE = 20;
 const KILL_SCORE = 1000;
 const MAX_ENEMIES = 4;
+// Enemies spawn SPAWN_MIN..SPAWN_MAX meters away, multiplied by
+// (enemies already on the field + 1): the 2nd spawns twice as far, the 3rd 3x...
+const SPAWN_MIN = 100;
+const SPAWN_MAX = 140;
 
 // Head aiming
 const AIM_DISTANCE = 60; // gun converges on the point this far along your gaze
@@ -232,19 +236,36 @@ export class Game {
 
   spawnEnemy() {
     const p = this.rig.position;
-    for (let tries = 0; tries < 30; tries++) {
+    const limit = ARENA_RADIUS - 10;
+    const d = (SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN)) * (this.enemies.length + 1);
+
+    let spot = null;
+    for (let tries = 0; tries < 30 && !spot; tries++) {
       const a = Math.random() * TAU;
-      const d = 70 + Math.random() * 40;
       const x = p.x + Math.sin(a) * d;
       const z = p.z + Math.cos(a) * d;
-      if (Math.hypot(x, z) > ARENA_RADIUS - 10) continue;
+      if (Math.hypot(x, z) > limit) continue;
       if (this.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 5)) continue;
-      const heading = Math.atan2(-(p.x - x), -(p.z - z));
-      const enemy = new Enemy(this.scene, x, z, heading);
-      this.enemies.push(enemy);
-      this.effects.burst(_v1.set(x, 1, z), ENEMY_COLOR, { count: 0, shock: 5, life: 0.8 });
-      return;
+      spot = new THREE.Vector3(x, 0, z);
     }
+
+    // No room at that distance (e.g. player near the edge): spawn toward the
+    // arena center, as far away as the arena allows.
+    if (!spot) {
+      const len = Math.hypot(p.x, p.z);
+      const a = len > 1 ? Math.atan2(-p.x, -p.z) : Math.random() * TAU;
+      const ux = Math.sin(a);
+      const uz = Math.cos(a);
+      const along = p.x * ux + p.z * uz;
+      const room = -along + Math.sqrt(Math.max(0, along * along - len * len + limit * limit));
+      const dist = Math.min(d, room);
+      spot = new THREE.Vector3(p.x + ux * dist, 0, p.z + uz * dist);
+      this.resolveCircle(spot, 2.4 + 2, null); // nudge out of any obstacle
+    }
+
+    const heading = Math.atan2(-(p.x - spot.x), -(p.z - spot.z));
+    this.enemies.push(new Enemy(this.scene, spot.x, spot.z, heading));
+    this.effects.burst(spot.setY(1), ENEMY_COLOR, { count: 0, shock: 5, life: 0.8 });
   }
 
   // ---------------------------------------------------------------- combat

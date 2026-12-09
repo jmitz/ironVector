@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { wire, segments } from '../utils/wire.js';
 import { TAU, mulberry32 } from '../utils/math.js';
 
-export const ARENA_RADIUS = 200;
+export const ARENA_RADIUS = 450; // large enough for far enemy spawns
 
 const BG = 0x020409;
 
@@ -20,16 +20,17 @@ export function createWorld(scene) {
   );
   ground.position.y = -0.3; // well below the grid to avoid depth fighting at distance
   scene.add(ground);
-  scene.add(groundGrid(ARENA_RADIUS + 60, 4, 0x0f7a66));
+  scene.add(groundGrid(ARENA_RADIUS + 60, 5, 0x0f7a66));
 
   // Arena boundary: ring of warning pylons.
   const boundary = [];
-  for (let i = 0; i < 72; i++) {
-    const a = (i / 72) * TAU;
+  const POSTS = 160;
+  for (let i = 0; i < POSTS; i++) {
+    const a = (i / POSTS) * TAU;
     const x = Math.cos(a) * (ARENA_RADIUS + 3);
     const z = Math.sin(a) * (ARENA_RADIUS + 3);
     boundary.push(new THREE.Vector3(x, 0, z), new THREE.Vector3(x, 3, z));
-    const a2 = ((i + 1) / 72) * TAU;
+    const a2 = ((i + 1) / POSTS) * TAU;
     boundary.push(
       new THREE.Vector3(x, 3, z),
       new THREE.Vector3(Math.cos(a2) * (ARENA_RADIUS + 3), 3, Math.sin(a2) * (ARENA_RADIUS + 3))
@@ -40,7 +41,9 @@ export function createWorld(scene) {
   // Obstacles: blocks, pyramids and pylons. Each has a circular collider.
   const obstacles = [];
   const colors = [0x9a5cff, 0x5c8cff, 0xd05cff];
-  for (let tries = 0; obstacles.length < 48 && tries < 2000; tries++) {
+  // Same density as the original 48 obstacles in a 200 m arena, capped for performance.
+  const obstacleCount = Math.min(160, Math.round(48 * (ARENA_RADIUS / 200) ** 2));
+  for (let tries = 0; obstacles.length < obstacleCount && tries < 5000; tries++) {
     const a = rand() * TAU;
     const d = 24 + rand() * (ARENA_RADIUS - 34);
     const x = Math.cos(a) * d;
