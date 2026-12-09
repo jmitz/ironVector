@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Lever } from './lever.js';
+import { Turret } from './turret.js';
 import { wire, segments } from '../utils/wire.js';
 import { Radar } from '../ui/radar.js';
 import { Hud } from '../ui/hud.js';
@@ -14,7 +15,7 @@ const WALL = 0x0a1016;
 const EDGE = 0x1a8a99;
 const BRIGHT = 0x33e6ff;
 const HULL = 0x1fd6c8;
-const BARREL_Y = -0.42;
+const DECK_TOP = -0.555;
 
 export class Cockpit {
   constructor() {
@@ -48,11 +49,9 @@ export class Cockpit {
     this.banner.mesh.position.set(0, 0.0, -1.2);
     this.group.add(this.hud.mesh, this.banner.mesh);
 
-    this.buildReticle();
-
-    this.barrelTip = new THREE.Object3D();
-    this.barrelTip.position.set(0, BARREL_Y, -3.95);
-    this.group.add(this.barrelTip);
+    this.turret = new Turret();
+    this.turret.yawGroup.position.set(0, DECK_TOP, -2.4);
+    this.group.add(this.turret.yawGroup);
 
     const light = new THREE.PointLight(0x88ccff, 2, 3, 1);
     light.position.set(0, 0.3, -0.2);
@@ -71,9 +70,25 @@ export class Cockpit {
     panel(2.2, 0.6, 0, -0.7, -1.3);
     panel(0.15, 0.7, -1.025, -0.05, -1.3);
     panel(0.15, 0.7, 1.025, -0.05, -1.3);
-    // Sides, ceiling, floor, back.
-    panel(2.0, 1.55, -1.1, -0.225, -0.3, 0, Math.PI / 2);
-    panel(2.0, 1.55, 1.1, -0.225, -0.3, 0, -Math.PI / 2);
+    // Side walls, each with a window (z -1.2..-0.2, y -0.4..0.3) so you can
+    // look and aim the turret beyond the front window.
+    for (const side of [-1, 1]) {
+      const x = 1.1 * side;
+      const ry = (-side * Math.PI) / 2;
+      panel(0.1, 1.55, x, -0.225, -1.25, 0, ry); // front pillar
+      panel(0.9, 1.55, x, -0.225, 0.25, 0, ry); // rear section
+      panel(1.0, 0.25, x, 0.425, -0.7, 0, ry); // above window
+      panel(1.0, 0.6, x, -0.7, -0.7, 0, ry); // below window
+      const wx = x - 0.01 * side;
+      const w = [
+        [-1.2, -0.4],
+        [-0.2, -0.4],
+        [-0.2, 0.3],
+        [-1.2, 0.3],
+      ].map(([z, y]) => new THREE.Vector3(wx, y, z));
+      this.group.add(segments([w[0], w[1], w[1], w[2], w[2], w[3], w[3], w[0]], BRIGHT));
+    }
+    // Ceiling, floor, back.
     panel(2.2, 2.0, 0, 0.55, -0.3, Math.PI / 2);
     panel(2.2, 2.0, 0, -1.0, -0.3, -Math.PI / 2);
     panel(2.2, 1.55, 0, -0.225, 0.7, 0, Math.PI);
@@ -91,40 +106,11 @@ export class Cockpit {
 
   buildHull() {
     const deck = wire(new THREE.BoxGeometry(2.6, 0.85, 2.2), HULL);
-    deck.position.set(0, -0.98, -2.42);
-    const barrel = wire(new THREE.CylinderGeometry(0.07, 0.09, 2.6, 8).rotateX(Math.PI / 2), HULL);
-    barrel.position.set(0, BARREL_Y, -2.55);
-    const muzzle = wire(new THREE.CylinderGeometry(0.12, 0.12, 0.3, 8).rotateX(Math.PI / 2), HULL);
-    muzzle.position.set(0, BARREL_Y, -3.75);
-    this.group.add(deck, barrel, muzzle);
-  }
-
-  buildReticle() {
-    const s = 0.9;
-    const v = (x, y) => new THREE.Vector3(x, y, 0);
-    const geo = new THREE.BufferGeometry().setFromPoints([
-      v(-2 * s, 0), v(-0.6 * s, 0),
-      v(0.6 * s, 0), v(2 * s, 0),
-      v(0, -2 * s), v(0, -0.6 * s),
-      v(0, 0.6 * s), v(0, 1.2 * s),
-      v(-1.4 * s, 1.4 * s), v(-1.4 * s, 0.9 * s),
-      v(1.4 * s, 1.4 * s), v(1.4 * s, 0.9 * s),
-      v(-1.4 * s, -1.4 * s), v(-1.4 * s, -0.9 * s),
-      v(1.4 * s, -1.4 * s), v(1.4 * s, -0.9 * s),
-    ]);
-    this.reticleMat = new THREE.LineBasicMaterial({
-      color: BRIGHT,
-      fog: false,
-      depthTest: false,
-      transparent: true,
-    });
-    const reticle = new THREE.LineSegments(geo, this.reticleMat);
-    reticle.position.set(0, BARREL_Y, -40);
-    reticle.renderOrder = 900;
-    this.group.add(reticle);
+    deck.position.set(0, DECK_TOP - 0.425, -2.42);
+    this.group.add(deck);
   }
 
   setLock(lock) {
-    this.reticleMat.color.setHex(lock ? 0xff4040 : BRIGHT);
+    this.turret.setLock(lock);
   }
 }

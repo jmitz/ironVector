@@ -35,6 +35,26 @@ export class Sfx {
       o.start();
       return o;
     });
+
+    // Turret traverse motor whine.
+    this.turretGain = ctx.createGain();
+    this.turretGain.gain.value = 0;
+    const tf = ctx.createBiquadFilter();
+    tf.type = 'bandpass';
+    tf.frequency.value = 900;
+    tf.Q.value = 4;
+    this.turretOsc = ctx.createOscillator();
+    this.turretOsc.type = 'sawtooth';
+    this.turretOsc.frequency.value = 180;
+    this.turretOsc.connect(tf).connect(this.turretGain).connect(this.master);
+    this.turretOsc.start();
+  }
+
+  setTurret(slew) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.turretGain.gain.setTargetAtTime(slew * 0.05, t, 0.05);
+    this.turretOsc.frequency.setTargetAtTime(150 + slew * 90, t, 0.1);
   }
 
   setEngine(throttle) {

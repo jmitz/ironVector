@@ -6,7 +6,7 @@ import { createShellMesh } from './entities/shell.js';
 import { Enemy, ENEMY_COLOR } from './entities/enemy.js';
 import { Cockpit, EYE_HEIGHT } from './entities/cockpit.js';
 import { createWorld, ARENA_RADIUS } from './scenes/world.js';
-import { damp, wrapAngle, TAU } from './utils/math.js';
+import { damp, TAU } from './utils/math.js';
 
 const TITLE = 'IRON VECTOR';
 
@@ -27,9 +27,15 @@ const HIT_DAMAGE = 20;
 const KILL_SCORE = 1000;
 const MAX_ENEMIES = 4;
 
+// Head aiming
+const AIM_DISTANCE = 60; // gun converges on the point this far along your gaze
+const INSTRUMENT_PITCH = -0.45; // looking further down than this (~26°) holds the turret
+
 const UP = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _q = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 
 export class Game {
@@ -57,9 +63,16 @@ export class Game {
     scene.add(this.rig);
     this.levers = [this.cockpit.left, this.cockpit.right];
 
-    // Desktop camera (headset pose replaces this in VR).
+    // Desktop camera (headset pose replaces this in VR). The mouse looks around.
+    camera.rotation.order = 'YXZ';
     camera.position.set(0, EYE_HEIGHT, 0);
     camera.rotation.set(-0.3, 0, 0);
+    window.addEventListener('mousemove', (e) => {
+      if (renderer.xr.isPresenting) return;
+      const mx = (e.clientX / window.innerWidth) * 2 - 1;
+      const my = (e.clientY / window.innerHeight) * 2 - 1;
+      camera.rotation.set(-0.15 - my * 0.5, -mx * 1.4, 0);
+    });
 
     // Red flash when hit.
     this.flash = new THREE.Mesh(
@@ -98,7 +111,8 @@ export class Game {
     renderer.xr.addEventListener('sessionend', () => {
       camera.position.set(0, EYE_HEIGHT, 0);
       camera.rotation.set(-0.3, 0, 0);
-      this.calibrate();
+      this.xrOrigin.position.set(0, 0, 0);
+      this.xrOrigin.rotation.set(0, 0, 0);
     });
 
     this.shells = [];
@@ -130,6 +144,7 @@ export class Game {
   // Shift tracking space so the player's head sits at the cockpit eye point,
   // facing forward. Works for seated or standing play.
   calibrate() {
+    if (!this.renderer.xr.isPresenting) return; // desktop camera is already at the eye point
     const cam = this.camera;
     _euler.setFromQuaternion(cam.quaternion, 'YXZ');
     const yaw = _euler.y;
@@ -240,8 +255,10 @@ export class Game {
       return;
     }
     this.reload = 0;
-    const origin = this.cockpit.barrelTip.getWorldPosition(new THREE.Vector3());
-    const dir = _v2.set(0, 0, -1).applyQuaternion(this.rig.quaternion);
+    const turret = this.cockpit.turret;
+    const origin = turret.tip.getWorldPosition(new THREE.Vector3());
+    const dir = _v2.set(0, 0, -1).applyQuaternion(turret.pitchGroup.getWorldQuaternion(_q));
+    turret.fired();
     this.spawnShell('player', origin, dir.multiplyScalar(PLAYER_SHELL_SPEED));
     this.effects.burst(origin, 0x9ff6ff, { count: 6, speed: 4, size: 0.4, life: 0.35, shock: 1.5 });
     this.sfx.fire();
@@ -401,6 +418,26 @@ export class Game {
     }
   }
 
+  // Point the turret where the player is looking.
+  updateTurret(dt) {
+    const turret = this.cockpit.turret;
+    if (this.state !== 'dead') {
+      const eye = this.rig.worldToLocal(this.camera.getWorldPosition(_v1));
+      const gaze = this.camera.getWorldDirection(_v2).applyQuaternion(_q.copy(this.rig.quaternion).invert());
+      // Glancing down at the radar or levers shouldn't swing the gun.
+      if (Math.asin(gaze.y) > INSTRUMENT_PITCH) {
+        const target = eye.addScaledVector(gaze, AIM_DISTANCE);
+        const pivot = this.rig.worldToLocal(turret.pitchGroup.getWorldPosition(_v3));
+        const dx = target.x - pivot.x;
+        const dy = target.y - pivot.y;
+        const dz = target.z - pivot.z;
+        turret.aimAt(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+      }
+    }
+    turret.update(dt);
+    this.sfx.setTurret(turret.slew);
+  }
+
   // ---------------------------------------------------------------- frame
 
   update(dt, time) {
@@ -412,6 +449,7 @@ export class Game {
     }
 
     this.updateLevers(dt);
+    this.updateTurret(dt);
 
     if (this.state === 'playing') {
       this.drive(dt);
@@ -459,13 +497,19 @@ export class Game {
     const p = this.rig.position;
     const h = this.rig.rotation.y;
 
+    // Target lock: would a shell fired now pass through an enemy?
+    const turret = this.cockpit.turret;
+    const origin = turret.tip.getWorldPosition(_v1);
+    const dir = _v2.set(0, 0, -1).applyQuaternion(turret.pitchGroup.getWorldQuaternion(_q));
     let lock = false;
     for (const e of this.enemies) {
-      const dx = e.position.x - p.x;
-      const dz = e.position.z - p.z;
-      const dist = Math.hypot(dx, dz);
-      const err = wrapAngle(Math.atan2(-dx, -dz) - h);
-      if (Math.cos(err) > 0 && Math.abs(dist * Math.sin(err)) < 2 && dist < 200) lock = true;
+      const rel = _v3.copy(e.position).setY(1).sub(origin);
+      const t = rel.dot(dir);
+      if (t <= 0 || t > 200) continue;
+      const cx = origin.x + dir.x * t - e.position.x;
+      const cz = origin.z + dir.z * t - e.position.z;
+      const cy = origin.y + dir.y * t;
+      if (cx * cx + cz * cz < 4 && cy > 0 && cy < 3) lock = true;
     }
     this.cockpit.setLock(lock && this.state === 'playing');
 
@@ -480,7 +524,7 @@ export class Game {
     this.radarTimer -= dt;
     if (this.radarTimer <= 0) {
       this.radarTimer = 1 / 20;
-      this.cockpit.radar.draw(h, p, this.enemies, time);
+      this.cockpit.radar.draw(h, p, this.enemies, time, turret.yaw);
     }
   }
 }

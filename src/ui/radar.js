@@ -10,7 +10,7 @@ export class Radar {
   }
 
   // Heading-up display: the tank's forward direction is always "up".
-  draw(heading, origin, enemies, time) {
+  draw(heading, origin, enemies, time, turretYaw = 0) {
     const { ctx } = this;
     const c = 128;
     const R = 120;
@@ -44,6 +44,15 @@ export class Radar {
     ctx.moveTo(c, c);
     ctx.lineTo(c + Math.cos(sweep) * R, c + Math.sin(sweep) * R);
     ctx.stroke();
+
+    // Gun bearing
+    ctx.strokeStyle = '#ffb040';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(c, c);
+    ctx.lineTo(c - Math.sin(turretYaw) * R, c - Math.cos(turretYaw) * R);
+    ctx.stroke();
+    ctx.lineWidth = 2;
 
     // Enemies
     const cos = Math.cos(heading);
