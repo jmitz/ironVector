@@ -621,6 +621,35 @@ export class Game {
     return hit;
   }
 
+  // Move a tank's position p by (mx, mz) unless that drives it into an
+  // obstacle, another tank or the arena edge. Blocked moves are refused
+  // outright (no sliding along the edge); moves that back away from a
+  // contact are always allowed, so a tank can disengage.
+  // Returns null if it moved, otherwise what blocked it:
+  // { kind: 'obstacle' | 'tank' | 'edge', x, z }.
+  tryMove(p, mx, mz, r, self) {
+    const nx = p.x + mx;
+    const nz = p.z + mz;
+    const blocks = (ox, oz, min) => {
+      const dNew = (nx - ox) ** 2 + (nz - oz) ** 2;
+      if (dNew >= min * min) return false;
+      const dOld = (p.x - ox) ** 2 + (p.z - oz) ** 2;
+      return dNew < dOld; // moving deeper in
+    };
+    for (const o of this.obstacles) if (blocks(o.x, o.z, r + o.r)) return { kind: 'obstacle', x: o.x, z: o.z };
+    for (const e of this.enemies) {
+      if (e !== self && blocks(e.position.x, e.position.z, r + e.radius)) return { kind: 'tank', x: e.position.x, z: e.position.z };
+    }
+    if (self && blocks(this.rig.position.x, this.rig.position.z, r + PLAYER_RADIUS)) {
+      return { kind: 'tank', x: this.rig.position.x, z: this.rig.position.z, player: true };
+    }
+    const lenNew = Math.hypot(nx, nz);
+    if (lenNew > ARENA_RADIUS && lenNew > Math.hypot(p.x, p.z)) return { kind: 'edge', x: nx * 2, z: nz * 2 };
+    p.x = nx;
+    p.z = nz;
+    return null;
+  }
+
   updateLevers(dt) {
     const k = this.input.keys;
     this.cockpit.left.keyTarget = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
@@ -645,13 +674,14 @@ export class Game {
     this.rig.rotation.y += this.turn * dt;
     const h = this.rig.rotation.y;
     const p = this.rig.position;
-    p.x -= Math.sin(h) * this.speed * dt;
-    p.z -= Math.cos(h) * this.speed * dt;
-
-    if (this.resolveCircle(p, PLAYER_RADIUS, null) && Math.abs(this.speed) > 3) {
-      this.sfx.bump();
-      for (const h of this.input.connected()) this.input.pulse(h, 0.8, 150);
-      this.speed *= 0.3;
+    const blocked = this.tryMove(p, -Math.sin(h) * this.speed * dt, -Math.cos(h) * this.speed * dt, PLAYER_RADIUS, null);
+    if (blocked) {
+      // Stopped dead: back off with the levers to get clear.
+      if (Math.abs(this.speed) > 1.5) {
+        this.sfx.bump();
+        for (const hand of this.input.connected()) this.input.pulse(hand, 0.8, 150);
+      }
+      this.speed = 0;
     }
   }
 
