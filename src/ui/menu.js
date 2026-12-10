@@ -7,21 +7,24 @@ const DIM = '#1a8a99';
 
 const cm = (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)} cm`;
 
+const rowY = (i) => 165 + i * 85;
+
 const ROWS = [
   { key: 'leverHeight', label: 'LEVER HEIGHT', format: cm },
   { key: 'leverDistance', label: 'LEVER DISTANCE', format: cm },
   { key: 'leverThrow', label: 'LEVER THROW', format: (v) => `${v}°` },
+  { key: 'reticleOffset', label: 'RETICLE HEIGHT', format: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°` },
 ];
 
 // Clickable regions in canvas pixels.
 const BUTTONS = [];
 ROWS.forEach((row, i) => {
-  const cy = 190 + i * 100;
+  const cy = rowY(i);
   BUTTONS.push({ id: `${row.key}:-1`, x: 560, y: cy - 36, w: 80, h: 72, text: '−' });
   BUTTONS.push({ id: `${row.key}:+1`, x: 880, y: cy - 36, w: 80, h: 72, text: '+' });
 });
-BUTTONS.push({ id: 'reset', x: 190, y: 470, w: 280, h: 76, text: 'RESET' });
-BUTTONS.push({ id: 'close', x: 554, y: 470, w: 280, h: 76, text: 'CLOSE' });
+BUTTONS.push({ id: 'reset', x: 190, y: 490, w: 280, h: 70, text: 'RESET' });
+BUTTONS.push({ id: 'close', x: 554, y: 490, w: 280, h: 70, text: 'CLOSE' });
 
 // Settings panel, operated with the controller laser pointers.
 export class Menu {
@@ -82,7 +85,7 @@ export class Menu {
 
     ctx.shadowBlur = 4;
     ROWS.forEach((row, i) => {
-      const cy = 190 + i * 100;
+      const cy = rowY(i);
       ctx.textAlign = 'left';
       ctx.font = 'bold 40px monospace';
       ctx.fillStyle = '#cfefff';
@@ -107,8 +110,8 @@ export class Menu {
 
     ctx.font = 'bold 24px monospace';
     ctx.fillStyle = DIM;
-    ctx.fillText('POINT + TRIGGER TO ADJUST  ·  TRY THE LEVERS AS YOU GO', W / 2, 578);
-    ctx.fillText('GRIP WHILE POINTING AT THIS SCREEN TO MOVE IT', W / 2, 610);
+    ctx.fillText('POINT + TRIGGER TO ADJUST  ·  TRY THE LEVERS AS YOU GO', W / 2, 590);
+    ctx.fillText('GRIP WHILE POINTING AT THIS SCREEN TO MOVE IT', W / 2, 620);
 
     this.texture.needsUpdate = true;
   }

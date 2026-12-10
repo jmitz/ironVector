@@ -47,6 +47,8 @@ const DEBUG = new URLSearchParams(location.search).has('debug');
 // Head aiming
 const AIM_DISTANCE = 60; // gun converges on the point this far along your gaze
 const INSTRUMENT_PITCH = -0.45; // looking further down than this (~26°) holds the turret
+// Reticle height 0 aims this far above the gaze; the settings offset adds to it.
+const AIM_PITCH_ZERO = THREE.MathUtils.degToRad(5);
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3();
@@ -723,7 +725,9 @@ export class Game {
         const dx = target.x - pivot.x;
         const dy = target.y - pivot.y;
         const dz = target.z - pivot.z;
-        turret.aimAt(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+        // Reticle height setting: aim the gun (and its reticle) above/below the gaze.
+        const offset = AIM_PITCH_ZERO + THREE.MathUtils.degToRad(this.settings.reticleOffset);
+        turret.aimAt(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)) + offset);
       }
     }
     turret.update(dt);

@@ -3,13 +3,15 @@ const KEY = 'ironvector.settings.v1';
 
 // leverHeight / leverDistance: offsets in meters from the default lever
 // position (up / away from the driver). leverThrow: degrees of travel from
-// neutral to full speed.
-export const DEFAULTS = Object.freeze({ leverHeight: 0, leverDistance: 0, leverThrow: 32 });
+// neutral to full speed. reticleOffset: degrees the gun (and its reticle)
+// aims above (+) or below (-) where the player is looking.
+export const DEFAULTS = Object.freeze({ leverHeight: 0, leverDistance: 0, leverThrow: 32, reticleOffset: 0 });
 
 export const LIMITS = Object.freeze({
   leverHeight: { min: -0.12, max: 0.25, step: 0.01 },
   leverDistance: { min: -0.12, max: 0.2, step: 0.01 },
   leverThrow: { min: 16, max: 50, step: 2 },
+  reticleOffset: { min: -5, max: 5, step: 0.5 },
 });
 
 export function loadSettings() {

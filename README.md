@@ -14,7 +14,7 @@ Wireframe vector graphics; you drive from inside the cockpit with two physical d
 | **Trigger** (either hand) | Fire cannon / start / redeploy |
 | **B** or **Y** | Recenter seat (puts your head at the driver's eye point) and bring screens back in front |
 | **Left menu button** (or left thumbstick click) | Open / close the settings menu |
-| **Point + trigger** at the menu | Adjust lever height, distance and throw |
+| **Point + trigger** at the menu | Adjust lever height, distance and throw, and reticle height |
 | **Point + grip** at any screen | Grab it and swing it around you (title, menu, game over) |
 
 Both levers forward drives straight, both back reverses, opposite directions pivot in place.
