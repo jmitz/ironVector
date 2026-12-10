@@ -134,6 +134,14 @@ export class Sfx {
     this.tone({ from: 80, to: 40, duration: 0.2, volume: 0.5 });
   }
 
+  // Rising chime for an armor repair.
+  repair() {
+    if (!this.ctx) return;
+    [330, 440, 660].forEach((f, i) => {
+      setTimeout(() => this.tone({ type: 'triangle', from: f, to: f * 1.02, duration: 0.25, volume: 0.25 }), i * 110);
+    });
+  }
+
   dryFire() {
     this.tone({ type: 'square', from: 600, to: 500, duration: 0.05, volume: 0.08 });
   }

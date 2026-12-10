@@ -3,6 +3,7 @@ import { createCanvasPanel } from './canvasPanel.js';
 const CYAN = '#3fefff';
 const DIM = '#1a8a99';
 const RED = '#ff4040';
+const GREEN = '#50ff90';
 
 export class Hud {
   constructor() {
@@ -10,8 +11,8 @@ export class Hud {
     this.key = '';
   }
 
-  draw({ score, armor, reload, lock, hostiles }) {
-    const key = [score, armor, Math.round(reload * 20), lock, hostiles].join('|');
+  draw({ score, armor, reload, lock, hostiles, message }) {
+    const key = [score, armor, Math.round(reload * 20), lock, hostiles, message].join('|');
     if (key === this.key) return;
     this.key = key;
 
@@ -50,9 +51,13 @@ export class Hud {
     ctx.fillStyle = ready ? CYAN : DIM;
     ctx.fillRect(808, 76, 200 * Math.min(1, reload), 12);
 
-    // Second row
+    // Second row: event message, else target lock, else enemy count
     ctx.textAlign = 'center';
-    if (lock) {
+    if (message) {
+      ctx.fillStyle = GREEN;
+      ctx.shadowColor = GREEN;
+      ctx.fillText(`▲ ${message} ▲`, 512, 120);
+    } else if (lock) {
       ctx.fillStyle = RED;
       ctx.shadowColor = RED;
       ctx.fillText('◆ TARGET LOCK ◆', 512, 120);

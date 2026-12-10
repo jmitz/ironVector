@@ -27,6 +27,10 @@ const PLAYER_HIT_RADIUS = 2.2;
 const HIT_DAMAGE = 20;
 const KILL_SCORE = 1000;
 const MAX_ENEMIES = 4;
+// Armor repair at doubling kill milestones: 10, 20, 40, 80, ...
+const MAX_ARMOR = 100;
+const REPAIR_FIRST_AT = 10;
+const REPAIR_AMOUNT = 20; // one armor segment
 // Enemies spawn SPAWN_MIN..SPAWN_MAX meters away, multiplied by
 // (enemies already on the field + 1): the 2nd spawns twice as far, the 3rd 3x...
 const SPAWN_MIN = 100;
@@ -158,6 +162,9 @@ export class Game {
     this.radarTimer = 0;
     this.calibrateTimer = -1;
     this.deadTime = 0;
+    this.nextRepairAt = REPAIR_FIRST_AT;
+    this.hudMessage = null;
+    this.hudMessageTime = 0;
 
     this.calibrate();
     this.cockpit.banner.show(TITLE, [
@@ -422,6 +429,9 @@ export class Game {
     this.turn = 0;
     this.spawnTimer = 1.5;
     this.flashLevel = 0;
+    this.nextRepairAt = REPAIR_FIRST_AT;
+    this.hudMessage = null;
+    this.hudMessageTime = 0;
     this.state = 'playing';
     this.cockpit.banner.hide();
   }
@@ -582,6 +592,21 @@ export class Game {
     this.score += KILL_SCORE;
     this.kills++;
     this.spawnTimer = Math.max(this.spawnTimer, 2.5);
+    if (this.kills === this.nextRepairAt) this.repairArmor();
+  }
+
+  // Kill milestone reward: restore one armor segment.
+  repairArmor() {
+    this.armor = Math.min(MAX_ARMOR, this.armor + REPAIR_AMOUNT);
+    this.nextRepairAt *= 2;
+    this.showHudMessage(`ARMOR +${REPAIR_AMOUNT}`, 3);
+    this.sfx.repair();
+    for (const h of this.input.connected()) this.input.pulse(h, 0.4, 300);
+  }
+
+  showHudMessage(text, seconds) {
+    this.hudMessage = text;
+    this.hudMessageTime = seconds;
   }
 
   playerHit() {
@@ -792,12 +817,15 @@ export class Game {
     }
     this.cockpit.setLock(lock && this.state === 'playing');
 
+    this.hudMessageTime -= dt;
+    if (this.hudMessageTime <= 0) this.hudMessage = null;
     this.cockpit.hud.draw({
       score: this.score,
       armor: this.armor,
       reload: this.reload,
       lock: lock && this.state === 'playing',
       hostiles: this.enemies.length,
+      message: this.hudMessage,
     });
 
     this.radarTimer -= dt;
