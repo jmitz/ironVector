@@ -46,7 +46,7 @@ const DEBUG = new URLSearchParams(location.search).has('debug');
 
 // Head aiming
 const AIM_DISTANCE = 60; // gun converges on the point this far along your gaze
-const INSTRUMENT_PITCH = -0.45; // looking further down than this (~26°) holds the turret
+const INSTRUMENT_PITCH = -0.33; // looking further down than this (~19°, the dashboard) holds the turret
 // Reticle height 0 aims this far above the gaze; the settings offset adds to it.
 const AIM_PITCH_ZERO = THREE.MathUtils.degToRad(5);
 
@@ -830,6 +830,7 @@ export class Game {
       lock: lock && this.state === 'playing',
       hostiles: this.enemies.length,
       message: this.hudMessage,
+      treads: { left: this.cockpit.left.value, right: this.cockpit.right.value },
     });
 
     this.radarTimer -= dt;

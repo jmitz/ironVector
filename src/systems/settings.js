@@ -8,9 +8,9 @@ const KEY = 'ironvector.settings.v1';
 export const DEFAULTS = Object.freeze({ leverHeight: 0, leverDistance: 0, leverThrow: 32, reticleOffset: 0 });
 
 export const LIMITS = Object.freeze({
-  leverHeight: { min: -0.12, max: 0.25, step: 0.01 },
-  leverDistance: { min: -0.12, max: 0.2, step: 0.01 },
-  leverThrow: { min: 16, max: 50, step: 2 },
+  leverHeight: { min: -0.12, max: 0.08, step: 0.01 },
+  leverDistance: { min: -0.12, max: 0.06, step: 0.01 },
+  leverThrow: { min: 16, max: 44, step: 2 },
   reticleOffset: { min: -5, max: 5, step: 0.5 },
 });
 
