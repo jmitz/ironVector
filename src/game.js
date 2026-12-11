@@ -314,6 +314,15 @@ export class Game {
   onMenuClick(id, hand) {
     if (!id) return;
     if (id === 'close') return this.closeMenu();
+    if (id === 'start' || id === 'confirm:no') {
+      this.cockpit.menu.setConfirming(id === 'start');
+      if (hand) this.input.pulse(hand, 0.3, 25);
+      return this.sfx.dryFire();
+    }
+    if (id === 'confirm:yes') {
+      this.closeMenu();
+      return this.showTitle();
+    }
     if (id === 'reset') Object.assign(this.settings, DEFAULTS);
     else {
       const [key, dir] = id.split(':');

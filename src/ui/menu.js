@@ -23,8 +23,15 @@ ROWS.forEach((row, i) => {
   BUTTONS.push({ id: `${row.key}:-1`, x: 560, y: cy - 36, w: 80, h: 72, text: '−' });
   BUTTONS.push({ id: `${row.key}:+1`, x: 880, y: cy - 36, w: 80, h: 72, text: '+' });
 });
-BUTTONS.push({ id: 'reset', x: 190, y: 490, w: 280, h: 70, text: 'RESET' });
-BUTTONS.push({ id: 'close', x: 554, y: 490, w: 280, h: 70, text: 'CLOSE' });
+BUTTONS.push({ id: 'reset', x: 64, y: 490, w: 270, h: 70, text: 'RESET' });
+BUTTONS.push({ id: 'start', x: 377, y: 490, w: 270, h: 70, text: 'END GAME' });
+BUTTONS.push({ id: 'close', x: 690, y: 490, w: 270, h: 70, text: 'CLOSE' });
+
+// "Are you sure" dialog for returning to the start page.
+const CONFIRM_BUTTONS = [
+  { id: 'confirm:yes', x: 190, y: 400, w: 280, h: 80, text: 'YES' },
+  { id: 'confirm:no', x: 554, y: 400, w: 280, h: 80, text: 'NO' },
+];
 
 // Settings panel, operated with the controller laser pointers.
 export class Menu {
@@ -34,6 +41,17 @@ export class Menu {
     this.mesh.visible = false;
     this.hover = null;
     this.settings = null;
+    this.confirming = false; // showing the "are you sure" dialog
+  }
+
+  get buttons() {
+    return this.confirming ? CONFIRM_BUTTONS : BUTTONS;
+  }
+
+  setConfirming(on) {
+    this.confirming = on;
+    this.hover = null;
+    this.draw();
   }
 
   get visible() {
@@ -43,6 +61,7 @@ export class Menu {
   show(settings) {
     this.settings = settings;
     this.hover = null;
+    this.confirming = false;
     this.draw();
     this.mesh.visible = true;
   }
@@ -55,7 +74,7 @@ export class Menu {
   hitTest(uv) {
     const px = uv.x * W;
     const py = (1 - uv.y) * H;
-    const b = BUTTONS.find((b) => px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h);
+    const b = this.buttons.find((b) => px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h);
     return b ? b.id : null;
   }
 
@@ -78,6 +97,7 @@ export class Menu {
     ctx.textBaseline = 'middle';
     ctx.shadowColor = CYAN;
     ctx.shadowBlur = 10;
+    if (this.confirming) return this.drawConfirm();
     ctx.fillStyle = CYAN;
     ctx.textAlign = 'center';
     ctx.font = 'bold 64px monospace';
@@ -95,7 +115,36 @@ export class Menu {
       ctx.fillText(row.format(s[row.key]), 760, cy);
     });
 
-    for (const b of BUTTONS) {
+    this.drawButtons();
+
+    ctx.font = 'bold 24px monospace';
+    ctx.fillStyle = DIM;
+    ctx.fillText('POINT + TRIGGER TO ADJUST  ·  TRY THE LEVERS AS YOU GO', W / 2, 590);
+    ctx.fillText('GRIP WHILE POINTING AT THIS SCREEN TO MOVE IT', W / 2, 620);
+
+    this.texture.needsUpdate = true;
+  }
+
+  drawConfirm() {
+    const { ctx } = this;
+    ctx.fillStyle = CYAN;
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 64px monospace';
+    ctx.fillText('ARE YOU SURE?', W / 2, 150);
+    ctx.shadowBlur = 4;
+    ctx.font = 'bold 36px monospace';
+    ctx.fillStyle = '#cfefff';
+    ctx.fillText('END THE GAME AND RETURN TO START?', W / 2, 250);
+    ctx.font = 'bold 30px monospace';
+    ctx.fillStyle = DIM;
+    ctx.fillText('THE CURRENT GAME WILL BE LOST', W / 2, 310);
+    this.drawButtons();
+    this.texture.needsUpdate = true;
+  }
+
+  drawButtons() {
+    const { ctx } = this;
+    for (const b of this.buttons) {
       const hot = b.id === this.hover;
       ctx.fillStyle = hot ? CYAN : 'rgba(63, 239, 255, 0.08)';
       ctx.fillRect(b.x, b.y, b.w, b.h);
@@ -107,12 +156,5 @@ export class Menu {
       ctx.font = `bold ${b.text.length > 1 ? 40 : 56}px monospace`;
       ctx.fillText(b.text, b.x + b.w / 2, b.y + b.h / 2 + 2);
     }
-
-    ctx.font = 'bold 24px monospace';
-    ctx.fillStyle = DIM;
-    ctx.fillText('POINT + TRIGGER TO ADJUST  ·  TRY THE LEVERS AS YOU GO', W / 2, 590);
-    ctx.fillText('GRIP WHILE POINTING AT THIS SCREEN TO MOVE IT', W / 2, 620);
-
-    this.texture.needsUpdate = true;
   }
 }
