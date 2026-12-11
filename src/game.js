@@ -15,6 +15,8 @@ const TITLE = 'IRON VECTOR';
 const MAX_SPEED = 9; // m/s
 const MAX_TURN = 0.9; // rad/s
 const PLAYER_RADIUS = 2.4;
+const STEER_STEP = 0.3; // rad between headings tried when steering round obstacles
+const SHOT_CLEARANCE = 0.5; // enemies want this much room past an obstacle to take a shot
 const DEAD_TIMEOUT = 30; // seconds on the lose screen before returning to the start page
 const DEAD_INPUT_DELAY = 1.5; // ignore the trigger this long after dying
 const GRAB_RADIUS = 0.15; // how close a hand must be to grab a lever handle
@@ -572,6 +574,59 @@ export class Game {
     this.spawnShell('enemy', origin, dir.multiplyScalar(ENEMY_SHELL_SPEED));
     this.effects.burst(origin, 0xffb070, { count: 5, speed: 4, size: 0.5, life: 0.4, shock: 2 });
     this.sfx.enemyFire(origin.distanceTo(this.rig.position));
+  }
+
+  // Whether an enemy's shell would reach the player without hitting an
+  // obstacle (shells fly level from the muzzle, so test the ground-plane line).
+  clearShot(enemy) {
+    return !this.shotBlocker(enemy);
+  }
+
+  // A heading close to `desired` along which a tank of radius r at p can
+  // drive `ahead` metres without running into an obstacle: tries the desired
+  // heading first, then fans out alternately to either side.
+  clearHeading(p, desired, r, ahead) {
+    for (let i = 0; i <= 8; i++) {
+      const h = desired + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * STEER_STEP;
+      if (this.pathClear(p, h, r, ahead)) return h;
+    }
+    return desired;
+  }
+
+  pathClear(p, h, r, ahead) {
+    const dx = -Math.sin(h);
+    const dz = -Math.cos(h);
+    for (const o of this.obstacles) {
+      const ox = o.x - p.x;
+      const oz = o.z - p.z;
+      const t = ox * dx + oz * dz;
+      if (t < 0 || t > ahead + o.r) continue;
+      const min = o.r + r + 0.5;
+      if ((ox - dx * t) ** 2 + (oz - dz * t) ** 2 < min * min) return false;
+    }
+    return true;
+  }
+
+  // The nearest obstacle on the line from an enemy to the player, or null.
+  shotBlocker(enemy) {
+    const ax = enemy.position.x;
+    const az = enemy.position.z;
+    const bx = this.rig.position.x - ax;
+    const bz = this.rig.position.z - az;
+    const len2 = bx * bx + bz * bz;
+    let best = null;
+    let bestT = Infinity;
+    for (const o of this.obstacles) {
+      const ox = o.x - ax;
+      const oz = o.z - az;
+      const t = clamp((ox * bx + oz * bz) / len2, 0, 1);
+      const r = o.r + SHOT_CLEARANCE;
+      if ((ox - bx * t) ** 2 + (oz - bz * t) ** 2 < r * r && t < bestT) {
+        best = o;
+        bestT = t;
+      }
+    }
+    return best;
   }
 
   spawnShell(owner, origin, vel) {

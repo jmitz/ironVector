@@ -5,7 +5,16 @@ import { clamp, damp, wrapAngle } from '../utils/math.js';
 export const ENEMY_COLOR = 0xff5a2a;
 const SPEED = 6;
 const TURN_RATE = 0.7;
-const DETOUR_TIME = 2.2; // seconds driving past an obstacle before resuming the hunt
+// Getting unstuck from an obstacle: back up, turn 90° to a random side, then
+// drive off at full speed for a while before resuming the attack.
+const REVERSE_TIME = 1.0;
+const DETOUR_TIME = 5;
+// No line of sight to the player: circle around them, away from the side the
+// blocking obstacle is on, until there is one.
+const SEARCH_RANGE = 90; // beyond this the normal approach takes over
+const SEARCH_INWARD = 0.35; // rad: spiral in slightly while circling
+const LOOK_AHEAD = 10; // metres checked ahead for obstacles to steer round
+const SIGHT_CHECK = 0.2; // seconds between line-of-sight checks
 
 // Shared geometry for every enemy tank (forward is -Z).
 const hullGeo = new THREE.CylinderGeometry(1.5, 1.9, 0.9, 6).scale(1, 1, 1.35);
@@ -51,24 +60,35 @@ export class Enemy {
     this.flank = 0;
     this.flankTimer = 0;
     this.evade = null; // set while backing off from / steering around an obstacle
+    this.blocker = null; // obstacle between us and the player, if any
+    this.sightTimer = 0;
+    this.searchSide = 0; // which way we circle while searching (+1 / -1, 0 = not searching)
   }
 
-  // Bumped into something: back off while turning away, then drive past it on
-  // the side nearer the player.
-  startEvade(blocker, direct) {
-    const p = this.mesh.position;
-    const away = Math.atan2(-(p.x - blocker.x), -(p.z - blocker.z)); // heading pointing away from it
-    // Go around on the side whose tangent is closer to the player's direction;
-    // if we hit something again right after a detour, try the other side.
-    let side = Math.sign(wrapAngle(direct - away)) || 1;
-    if (this.evade?.phase === 'detour' && this.evade.time > DETOUR_TIME - 0.8) side = -this.evade.side;
+  // Stopped by something: back straight up, then turn 90° to a random side.
+  startEvade() {
+    this.searchSide = 0; // pick afresh once clear
     this.evade = {
       phase: 'reverse',
-      time: 0.8 + Math.random() * 0.5,
-      side,
-      heading: away + side * THREE.MathUtils.degToRad(75),
+      time: REVERSE_TIME,
+      heading: this.heading + (Math.random() < 0.5 ? -1 : 1) * (Math.PI / 2),
     };
     this.speed = 0;
+  }
+
+  // Circle the side away from the obstacle: the side its centre is on blocks
+  // the view longer.
+  pickSearchSide(o, dx, dz, direct) {
+    const p = this.mesh.position;
+    const qx = o.x - p.x;
+    const qz = o.z - p.z;
+    const k = (qx * dx + qz * dz) / (dx * dx + dz * dz);
+    const px = qx - dx * k; // obstacle centre's offset from the line of fire
+    const pz = qz - dz * k;
+    const h = direct + Math.PI / 2; // heading for side +1
+    const along = -Math.sin(h) * px + -Math.cos(h) * pz;
+    if (Math.abs(along) < 0.3) return Math.random() < 0.5 ? -1 : 1;
+    return along > 0 ? -1 : 1;
   }
 
   get position() {
@@ -93,29 +113,52 @@ export class Enemy {
     if (this.cooldown < 1.2 && dist < 95) desired = direct; // line up a shot
     let targetSpeed = dist > 30 ? SPEED : dist < 14 ? -SPEED * 0.5 : 0;
 
+    // Lost sight of the player behind an obstacle: circle round to find them.
+    this.sightTimer -= dt;
+    if (this.sightTimer <= 0) {
+      this.sightTimer = SIGHT_CHECK;
+      this.blocker = game.shotBlocker(this);
+    }
+    if (this.blocker && dist < SEARCH_RANGE) {
+      if (!this.searchSide) this.searchSide = this.pickSearchSide(this.blocker, dx, dz, direct);
+      desired = direct + this.searchSide * (Math.PI / 2 - SEARCH_INWARD);
+      targetSpeed = SPEED;
+    } else {
+      this.searchSide = 0;
+    }
+
     // Disengaging from an obstacle overrides the normal approach.
     const ev = this.evade;
     if (ev) {
-      ev.time -= dt;
-      desired = ev.heading;
-      targetSpeed = ev.phase === 'reverse' ? -SPEED * 0.6 : SPEED * 0.8;
-      if (ev.time <= 0) {
-        if (ev.phase === 'reverse') {
+      if (ev.phase === 'reverse') {
+        desired = this.heading; // straight back
+        targetSpeed = -SPEED * 0.6;
+        ev.time -= dt;
+        if (ev.time <= 0) ev.phase = 'turn';
+      } else if (ev.phase === 'turn') {
+        desired = ev.heading; // pivot in place
+        targetSpeed = 0;
+        if (Math.abs(wrapAngle(ev.heading - this.heading)) < 0.02) {
           ev.phase = 'detour';
           ev.time = DETOUR_TIME;
-        } else {
-          this.evade = null;
         }
+      } else {
+        desired = ev.heading;
+        targetSpeed = SPEED; // full speed
+        ev.time -= dt;
+        if (ev.time <= 0) this.evade = null;
       }
     }
+
+    // Steer round obstacles ahead rather than running into them.
+    if (!ev && targetSpeed > 0) desired = game.clearHeading(p, desired, this.radius, LOOK_AHEAD);
 
     const diff = wrapAngle(desired - this.heading);
     this.heading += clamp(diff, -TURN_RATE * dt, TURN_RATE * dt);
 
-    // Turn in place before setting off in a very different direction
-    // (except while reversing out, which turns and backs up together).
-    if (Math.abs(diff) > 1.2 && ev?.phase !== 'reverse') targetSpeed *= 0.3;
-    this.speed = damp(this.speed, targetSpeed, 2, dt);
+    // Turn in place before setting off in a very different direction.
+    if (Math.abs(diff) > 1.2 && !ev) targetSpeed *= 0.3;
+    this.speed = damp(this.speed, targetSpeed, ev?.phase === 'detour' ? 4 : 2, dt);
 
     const blocked = game.tryMove(
       p,
@@ -127,13 +170,14 @@ export class Enemy {
     if (blocked) {
       this.speed = 0;
       // Close to the player the normal behavior already backs off.
-      if (!blocked.player && this.evade?.phase !== 'reverse') this.startEvade(blocked, direct);
+      if (!blocked.player && this.evade?.phase !== 'reverse') this.startEvade();
     }
     this.mesh.rotation.y = this.heading;
 
     this.cooldown -= dt;
     const aimError = Math.abs(wrapAngle(direct - this.heading));
-    if (this.cooldown <= 0 && aimError < 0.03 && dist < 100) {
+    // Only fire while attacking, and only with a clear line to the player.
+    if (this.cooldown <= 0 && !this.evade && aimError < 0.03 && dist < 100 && game.clearShot(this)) {
       game.enemyFire(this);
       this.cooldown = game.enemyReloadTime() * (0.8 + Math.random() * 0.4);
     }
