@@ -16,7 +16,20 @@ const WALL = 0x0a1016;
 const EDGE = 0x1a8a99;
 const BRIGHT = 0x33e6ff;
 const HULL = 0x1fd6c8;
-const DECK_TOP = -0.555;
+const DECK_TOP = -0.555; // top of the short nose in front of the cabin
+// The turret sits behind the cabin on a raised rear hull, its gun reaching
+// forward over the bubble canopy.
+const REAR_HULL_TOP = 0.45; // high enough that the gun clears the canopy at full depression
+const CANOPY_HEIGHT = 0.95; // crown height above the sill, before CABIN_SCALE
+const TURRET_Z = 1.45;
+
+const glassMat = new THREE.MeshBasicMaterial({
+  color: 0x66ddff,
+  transparent: true,
+  opacity: 0.07,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
 // Cabin size relative to the original. The cabin is scaled about the eye
 // point, so the window covers the same arc of view at any size. In-cabin
 // screens scale with it so they keep the same apparent size.
@@ -50,7 +63,7 @@ export class Cockpit {
     }
 
     this.turret = new Turret();
-    this.turret.yawGroup.position.set(0, DECK_TOP, -2.4);
+    this.turret.yawGroup.position.set(0, REAR_HULL_TOP, TURRET_Z);
     this.group.add(this.turret.yawGroup);
 
     const light = new THREE.PointLight(0x88ccff, 2, 3, 1);
@@ -58,72 +71,127 @@ export class Cockpit {
     this.group.add(light);
   }
 
-  // Cabin with one continuous wraparound window (y -0.4..0.3): across the
-  // front, around the angled front corners and back along both sides, with
-  // no posts. Plan view (x, z), eye at the origin, forward is -z.
+  // Cabin: solid walls up to the sill all the way round, and above it a
+  // bubble canopy of clear glass. Plan view (x, z), eye at the origin,
+  // forward is -z.
   buildCabin() {
     const k = CABIN_SCALE;
-    const Y_FLOOR = -1.0; // not scaled: the levers stand on it, and it is below the window
-    const Y_CEIL = 0.55 * k;
-    const WIN_BOTTOM = -0.4 * k;
-    const WIN_TOP = 0.3 * k;
+    const Y_FLOOR = -1.0; // not scaled: the levers stand on it, and it is below the sill
+    const SILL = -0.4 * k;
 
     // Outline, clockwise from the back-left corner.
     const at = (x, z) => [x * k, z * k];
     const backL = at(-1.1, 0.7);
-    const winStartL = at(-1.1, -0.2); // rear end of the window on the left
     const cornerL = at(-1.1, -1.0);
     const frontL = at(-0.8, -1.3);
     const frontR = at(0.8, -1.3);
     const cornerR = at(1.1, -1.0);
-    const winEndR = at(1.1, -0.2);
     const backR = at(1.1, 0.7);
+    const outline = [backL, cornerL, frontL, frontR, cornerR, backR];
 
-    // A vertical wall strip between two plan points.
-    const strip = ([x0, z0], [x1, z1], y0, y1) => {
+    // Solid walls from the floor to the sill.
+    for (let i = 0; i < outline.length; i++) {
+      const [x0, z0] = outline[i];
+      const [x1, z1] = outline[(i + 1) % outline.length];
       const len = Math.hypot(x1 - x0, z1 - z0);
-      const m = wire(new THREE.PlaneGeometry(len, y1 - y0), EDGE, { fill: WALL });
-      m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+      const m = wire(new THREE.PlaneGeometry(len, SILL - Y_FLOOR), EDGE, { fill: WALL });
+      m.position.set((x0 + x1) / 2, (Y_FLOOR + SILL) / 2, (z0 + z1) / 2);
       m.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
       this.group.add(m);
-    };
-
-    // Window path: wall above and below the glass, nothing in between.
-    const windowPath = [winStartL, cornerL, frontL, frontR, cornerR, winEndR];
-    for (let i = 0; i < windowPath.length - 1; i++) {
-      strip(windowPath[i], windowPath[i + 1], WIN_TOP, Y_CEIL);
-      strip(windowPath[i], windowPath[i + 1], Y_FLOOR, WIN_BOTTOM);
     }
-    // Solid rear sections of the side walls, and the back wall.
-    strip(backL, winStartL, Y_FLOOR, Y_CEIL);
-    strip(winEndR, backR, Y_FLOOR, Y_CEIL);
-    strip(backR, backL, Y_FLOOR, Y_CEIL);
 
-    this.buildDashboard([cornerL, frontL, frontR, cornerR], WIN_BOTTOM);
+    this.buildDashboard([cornerL, frontL, frontR, cornerR], SILL);
 
-    // Ceiling and floor follow the angled outline.
-    const outline = [backL, cornerL, frontL, frontR, cornerR, backR];
+    // Solid floor.
     const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, z)));
-    for (const y of [Y_CEIL, Y_FLOOR]) {
-      const geo = new THREE.ShapeGeometry(shape).rotateX(Math.PI / 2).translate(0, y, 0);
-      this.group.add(wire(geo, EDGE, { fill: WALL }));
-    }
+    this.group.add(wire(new THREE.ShapeGeometry(shape).rotateX(Math.PI / 2).translate(0, Y_FLOOR, 0), EDGE, { fill: WALL }));
 
-    // Bright frame tracing the window's top and bottom edges, pulled in
-    // slightly so it doesn't fight with the wall edges.
+    this.buildCanopy(outline, SILL);
+
+    // Bright frame around the sill, pulled in slightly so it doesn't fight
+    // with the wall edges.
     const inset = 0.995;
     const frame = [];
-    for (const y of [WIN_BOTTOM, WIN_TOP]) {
-      for (let i = 0; i < windowPath.length - 1; i++) {
-        const [x0, z0] = windowPath[i];
-        const [x1, z1] = windowPath[i + 1];
-        frame.push(new THREE.Vector3(x0 * inset, y, z0 * inset), new THREE.Vector3(x1 * inset, y, z1 * inset));
-      }
-    }
-    for (const [x, z] of [winStartL, winEndR]) {
-      frame.push(new THREE.Vector3(x * inset, WIN_BOTTOM, z * inset), new THREE.Vector3(x * inset, WIN_TOP, z * inset));
+    for (let i = 0; i < outline.length; i++) {
+      const [x0, z0] = outline[i];
+      const [x1, z1] = outline[(i + 1) % outline.length];
+      frame.push(new THREE.Vector3(x0 * inset, SILL, z0 * inset), new THREE.Vector3(x1 * inset, SILL, z1 * inset));
     }
     this.group.add(segments(frame, BRIGHT));
+  }
+
+  // Bubble canopy: a dome that starts on the cabin's sill outline and
+  // rounds off into an ellipse as it rises to a crown over the driver.
+  buildCanopy(outline, sill) {
+    const k = CABIN_SCALE;
+    const HEIGHT = CANOPY_HEIGHT * k;
+    const SEG = 48; // samples around
+    const RINGS = 12; // samples up
+    const zs = outline.map(([, z]) => z);
+    const xs = outline.map(([x]) => x);
+    const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+    const ax = Math.max(...xs); // ellipse half-width
+    const az = (Math.max(...zs) - Math.min(...zs)) / 2; // ellipse half-length
+
+    // Distance from the centre to the outline along direction (dx, dz).
+    const outlineRadius = (dx, dz) => {
+      let best = Infinity;
+      for (let i = 0; i < outline.length; i++) {
+        const [x0, z0] = outline[i];
+        const [x1, z1] = outline[(i + 1) % outline.length];
+        const ex = x1 - x0;
+        const ez = z1 - z0;
+        const det = dx * -ez + ex * dz;
+        if (Math.abs(det) < 1e-9) continue;
+        const qx = x0;
+        const qz = z0 - cz;
+        const t = (qx * -ez + ex * qz) / det;
+        const u = (dx * qz - dz * qx) / det;
+        if (t > 0 && u >= -1e-6 && u <= 1 + 1e-6) best = Math.min(best, t);
+      }
+      return best;
+    };
+
+    const pos = [];
+    const grid = [];
+    for (let r = 0; r <= RINGS; r++) {
+      const phi = (r / RINGS) * (Math.PI / 2);
+      const shrink = Math.cos(phi);
+      const blend = Math.sin(phi);
+      const row = [];
+      for (let s = 0; s < SEG; s++) {
+        const th = (s / SEG) * Math.PI * 2;
+        const dx = Math.sin(th);
+        const dz = -Math.cos(th);
+        const rp = outlineRadius(dx, dz);
+        const re = 1 / Math.hypot(dx / ax, dz / az);
+        const rad = shrink * (rp + (re - rp) * blend);
+        row.push(new THREE.Vector3(dx * rad, sill + HEIGHT * Math.sin(phi), cz + dz * rad));
+      }
+      grid.push(row);
+    }
+    for (let r = 0; r < RINGS; r++) {
+      for (let s = 0; s < SEG; s++) {
+        const a = grid[r][s];
+        const b = grid[r][(s + 1) % SEG];
+        const c = grid[r + 1][(s + 1) % SEG];
+        const d = grid[r + 1][s];
+        pos.push(...a.toArray(), ...b.toArray(), ...c.toArray(), ...a.toArray(), ...c.toArray(), ...d.toArray());
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    this.group.add(new THREE.Mesh(geo, glassMat));
+
+    // Faint ribs: a few rings and meridians.
+    const lines = [];
+    for (const r of [4, 8]) {
+      for (let s = 0; s < SEG; s++) lines.push(grid[r][s], grid[r][(s + 1) % SEG]);
+    }
+    for (let s = 0; s < SEG; s += SEG / 8) {
+      for (let r = 0; r < RINGS; r++) lines.push(grid[r][s], grid[r + 1][s]);
+    }
+    this.group.add(segments(lines, EDGE));
   }
 
   // Full-width dashboard below the front window: a sloped instrument face
@@ -219,12 +287,20 @@ export class Cockpit {
   }
 
   buildHull() {
-    // Deck runs from just in front of the cabin to the tank's nose.
-    const back = -1.3 * CABIN_SCALE - 0.01;
-    const front = -3.52;
-    const deck = wire(new THREE.BoxGeometry(2.6, 0.85, back - front), HULL);
-    deck.position.set(0, DECK_TOP - 0.425, (back + front) / 2);
-    this.group.add(deck);
+    const k = CABIN_SCALE;
+    // Short nose in front of the cabin.
+    const noseBack = -1.3 * k - 0.01;
+    const noseFront = -1.55;
+    const nose = wire(new THREE.BoxGeometry(2.0, 0.85, noseBack - noseFront), HULL);
+    nose.position.set(0, DECK_TOP - 0.425, (noseBack + noseFront) / 2);
+
+    // Raised rear hull behind the cabin, carrying the turret.
+    const rearFront = 0.7 * k + 0.01;
+    const rearBack = 2.9;
+    const bottom = -1.45; // just above the ground
+    const rear = wire(new THREE.BoxGeometry(2.2, REAR_HULL_TOP - bottom, rearBack - rearFront), HULL);
+    rear.position.set(0, (REAR_HULL_TOP + bottom) / 2, (rearFront + rearBack) / 2);
+    this.group.add(nose, rear);
   }
 
   setLock(lock) {
