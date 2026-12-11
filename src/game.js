@@ -15,6 +15,8 @@ const TITLE = 'IRON VECTOR';
 const MAX_SPEED = 9; // m/s
 const MAX_TURN = 0.9; // rad/s
 const PLAYER_RADIUS = 2.4;
+const DEAD_TIMEOUT = 30; // seconds on the lose screen before returning to the start page
+const DEAD_INPUT_DELAY = 1.5; // ignore the trigger this long after dying
 const GRAB_RADIUS = 0.15; // how close a hand must be to grab a lever handle
 
 // Combat
@@ -169,15 +171,7 @@ export class Game {
     this.hudMessageTime = 0;
 
     this.calibrate();
-    this.cockpit.banner.show(TITLE, [
-      'SQUEEZE GRIP ON A LEVER HANDLE TO GRAB IT',
-      'BOTH FORWARD: DRIVE   ·   BOTH BACK: REVERSE',
-      'ONE FORWARD, ONE BACK: PIVOT TURN',
-      'LOOK TO AIM   ·   TRIGGER: FIRE',
-      'B / Y: RECENTER SEAT   ·   LEFT MENU BUTTON: SETTINGS',
-      'GRIP WHILE POINTING AT THIS SCREEN TO MOVE IT',
-      '— PULL TRIGGER TO START —',
-    ]);
+    this.showTitle();
   }
 
   // Laser pointer per controller, shown while a screen is up.
@@ -275,7 +269,8 @@ export class Game {
     if (hand.handedness === 'left' && (idx === 3 || idx >= 7)) this.toggleMenu();
   }
 
-  onTrigger(hand) {
+  // `buttonId`: the banner button clicked, if any (from a pointer or the mouse).
+  onTrigger(hand, buttonId = hand?.uiHit?.panel === this.cockpit.banner ? hand.uiHit.id : null) {
     this.sfx.init();
     if (this.menuOpen) {
       if (hand?.uiHit?.panel === this.cockpit.menu) this.onMenuClick(hand.uiHit.id, hand);
@@ -283,7 +278,11 @@ export class Game {
     }
     if (this.state === 'title') return this.start();
     if (this.state === 'dead') {
-      if (this.deadTime > 1.5) this.start();
+      if (this.deadTime < DEAD_INPUT_DELAY) return; // don't skip the screen by accident
+      if (buttonId === 'title') {
+        this.sfx.clunk();
+        this.showTitle();
+      } else this.start();
       return;
     }
     this.fire(hand);
@@ -339,7 +338,7 @@ export class Game {
 
   updatePointers() {
     const anyPanel = this.cockpit.panels.length > 0;
-    let hoverId = null;
+    const hover = new Map(); // panel -> hovered button id
     for (const hand of this.input.hands) {
       hand.uiHit = null;
       const active = anyPanel && !!hand.source;
@@ -349,7 +348,7 @@ export class Game {
         const dir = _v2.set(0, 0, -1).applyQuaternion(hand.controller.getWorldQuaternion(_q));
         this.raycaster.set(origin, dir);
         hand.uiHit = this.raycastPanels();
-        if (hand.uiHit?.id) hoverId = hand.uiHit.id;
+        if (hand.uiHit?.id) hover.set(hand.uiHit.panel, hand.uiHit.id);
       }
       hand.ray.scale.z = hand.uiHit ? hand.uiHit.distance : POINTER_LENGTH;
       hand.dot.visible = active && !!hand.uiHit;
@@ -359,11 +358,13 @@ export class Game {
       hand.rayMat.color.setHex(dragging ? POINTER_DRAGGING : hand.uiHit ? POINTER_ON_SCREEN : POINTER_IDLE);
     }
     // Desktop: hover with the mouse.
-    if (!this.renderer.xr.isPresenting && this.menuOpen && this.mouse) {
+    if (!this.renderer.xr.isPresenting && anyPanel && this.mouse) {
       this.raycaster.setFromCamera(this.mouse, this.camera);
-      hoverId = this.raycastPanels()?.id ?? hoverId;
+      const hit = this.raycastPanels();
+      if (hit?.id) hover.set(hit.panel, hit.id);
     }
-    this.cockpit.menu.setHover(hoverId);
+    this.cockpit.menu.setHover(hover.get(this.cockpit.menu) ?? null);
+    this.cockpit.banner.setHover(hover.get(this.cockpit.banner) ?? null);
   }
 
   onDesktopClick(e) {
@@ -372,7 +373,7 @@ export class Game {
     const hit = this.raycastPanels();
     if (!hit) return;
     if (hit.panel === this.cockpit.menu) this.onMenuClick(hit.id, null);
-    else this.onTrigger(null);
+    else this.onTrigger(null, hit.id);
   }
 
   // Where a controller's ray meets a sphere around the head, worked out in
@@ -438,16 +439,56 @@ export class Game {
     this.cockpit.banner.hide();
   }
 
+  // Start page: clear the battlefield and show the instructions.
+  showTitle() {
+    for (const e of this.enemies) e.dispose(this.scene);
+    for (const s of this.shells) this.scene.remove(s.obj);
+    this.enemies = [];
+    this.shells = [];
+    this.rig.position.set(0, 0, 0);
+    this.rig.rotation.set(0, 0, 0);
+    this.score = 0;
+    this.kills = 0;
+    this.armor = 100;
+    this.flashLevel = 0;
+    this.hudMessage = null;
+    this.state = 'title';
+    this.cockpit.banner.show(TITLE, [
+      'SQUEEZE GRIP ON A LEVER HANDLE TO GRAB IT',
+      'BOTH FORWARD: DRIVE   ·   BOTH BACK: REVERSE',
+      'ONE FORWARD, ONE BACK: PIVOT TURN',
+      'LOOK TO AIM   ·   TRIGGER: FIRE',
+      'B / Y: RECENTER SEAT   ·   LEFT MENU BUTTON: SETTINGS',
+      'GRIP WHILE POINTING AT THIS SCREEN TO MOVE IT',
+      '— PULL TRIGGER TO START —',
+    ]);
+  }
+
   die() {
     this.state = 'dead';
     this.deadTime = 0;
     this.flashLevel = 0.7;
     this.sfx.explosion(0);
     this.input.connected().forEach((h) => this.input.pulse(h, 1, 600));
+    this.deadCountdown = null;
+    this.showDeathScreen();
+  }
+
+  // Lose screen, with a countdown back to the start page.
+  showDeathScreen() {
+    const left = Math.max(0, Math.ceil(DEAD_TIMEOUT - this.deadTime));
+    if (left === this.deadCountdown) return;
+    this.deadCountdown = left;
     this.cockpit.banner.show(
       'TANK DESTROYED',
-      [`FINAL SCORE  ${this.score}`, `ENEMIES DESTROYED  ${this.kills}`, '', '— PULL TRIGGER TO REDEPLOY —'],
-      '#ff5a2a'
+      [
+        `FINAL SCORE  ${this.score}`,
+        `ENEMIES DESTROYED  ${this.kills}`,
+        '— PULL TRIGGER TO REDEPLOY —',
+        `RETURNING TO START IN ${left}`,
+      ],
+      '#ff5a2a',
+      [{ id: 'title', text: 'START PAGE' }]
     );
   }
 
@@ -780,6 +821,10 @@ export class Game {
 
     this.reload = Math.min(1, this.reload + dt / RELOAD_TIME);
     this.deadTime += dt;
+    if (this.state === 'dead') {
+      if (this.deadTime >= DEAD_TIMEOUT) this.showTitle();
+      else this.showDeathScreen();
+    }
     this.skyline.position.set(this.rig.position.x, 0, this.rig.position.z);
 
     // Damage flash
